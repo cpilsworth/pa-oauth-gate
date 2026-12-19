@@ -4,6 +4,8 @@ This project models how a company can serve customers directly through OpenID Co
 
 ## Poppy task and skill publishing with AEM Edge Delivery Services
 
+**Cloudflare BYO CDN** · [Route website authentication, Poppy discovery and agent API requests through one public Worker](docs/cloudflare-eds.md).
+
 [Publication guide](docs/poppy-eds.md) · [Business profile](examples/eds/business-profile.json) · [Authoring template](examples/eds/agent-content.csv) · [Task response preview](examples/eds/release/private/tasks-preview.json)
 
 Run `npm ci` and `npm run verify` to build and test the sample release. The retail profile maps editorial content to order lookup and cancellation skills. Account closure is excluded and directs the customer to a help page. The two discovery documents sit alongside EDS. The API gateway verifies the signed task request and serves versioned skill files. No AEM tenant or live business API is required for the example.

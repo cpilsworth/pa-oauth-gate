@@ -1,5 +1,7 @@
 # Publishing Poppy journeys alongside AEM Edge Delivery Services
 
+**Cloudflare BYO CDN** · [Route website authentication, Poppy discovery and agent API requests through one public Worker](cloudflare-eds.md).
+
 Use the website's trusted hostname for discovery. Keep session handling, signed API requests and business decisions on the API hostname. The site can retain its existing content source and page delivery path. This example uses fictional hosts and a single English (UK) retail profile. It is a local build and runtime adapter, with no provisioned infrastructure.
 
 ## Business profile and ownership
