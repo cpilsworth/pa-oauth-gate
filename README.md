@@ -8,7 +8,14 @@ This project models how a company can serve customers directly through OpenID Co
 
 [Publication guide](docs/poppy-eds.md) · [Business profile](examples/eds/business-profile.json) · [Authoring template](examples/eds/agent-content.csv) · [Task response preview](examples/eds/release/private/tasks-preview.json)
 
-Run `npm ci` and `npm run verify` to build and test the sample release. The retail profile maps editorial content to order lookup and cancellation skills. Account closure is excluded and directs the customer to a help page. The two discovery documents sit alongside EDS. The API gateway verifies the signed task request and serves versioned skill files. No AEM tenant or live business API is required for the example.
+One public domain serves one active business profile. EDS handles pages, including `/orders`. The gate handles `/api/orders/...`, discovery and Poppy. Run `npm ci` and `npm run verify` with Node 24 to build and test the default retail demo.
+
+| Local release | Command after verification | Landing page | Agent skills |
+|---|---|---|---|
+| Retail (default) | `npm run profile` | `/` | Check or cancel an order |
+| Travel | `npm run profile -- travel` | `/travel/` | Request a booking change |
+
+Each command replaces the generated example release. Build and verify regenerate retail, so select travel last when packaging that demo. The [Worker guide](docs/cloudflare-eds.md) explains how to pair the release with existing EDS pages. These commands only prepare local files.
 
 ## Phase 4.5 · Business service contracts
 

@@ -4,7 +4,7 @@ interface Service {
 }
 export interface Bindings {
   SITE_ORIGIN: string;
-  API_ORIGIN: string;
+  CONTENT_ROOT: string;
   SITE_GATE: Service;
   PAP_GATE: Service;
 }
@@ -32,11 +32,16 @@ export async function route(
   env: Bindings,
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (url.protocol !== "https:" || env.SITE_ORIGIN === env.API_ORIGIN)
-    return reject(400);
-  const site = url.origin === env.SITE_ORIGIN;
-  if (!site && url.origin !== env.API_ORIGIN) return reject(421);
-  const metadata = site && discovery.has(url.pathname);
+  if (url.protocol !== "https:" || url.origin !== env.SITE_ORIGIN)
+    return reject(421);
+  const root = env.CONTENT_ROOT;
+  if (!/^\/(?:[a-z0-9_-]+\/)*$/.test(root) || /^\/(api|poppy)\//.test(root))
+    return reject(503);
+  const metadata =
+    discovery.has(url.pathname) ||
+    url.pathname === "/openapi.json" ||
+    url.pathname.startsWith("/poppy/skills/");
+  const site = !/^\/(?:poppy|api)(?:\/|$)/.test(url.pathname);
   const headers = new Headers(request.headers);
   stripUntrusted(headers);
   if (metadata) {
@@ -52,11 +57,6 @@ export async function route(
     }
   }
   if (site) {
-    if (
-      /^\/poppy(?:\/|$)/i.test(url.pathname) ||
-      url.pathname === "/openapi.json"
-    )
-      return reject(404);
     // Website access is governed by the OIDC gate. Do not copy bearer credentials
     // to EDS or interpret an agent request as a browser login.
     if (
@@ -65,6 +65,18 @@ export async function route(
       (headers.has("poppy-session") && headers.has("cookie"))
     )
       return reject(400);
+    // A visible landing redirect keeps callbacks, canonical page URLs and policy paths intact.
+    if (
+      root !== "/" &&
+      url.pathname === "/" &&
+      ["GET", "HEAD"].includes(request.method)
+    ) {
+      url.pathname = root;
+      return new Response(null, {
+        status: 302,
+        headers: { Location: url.href, "Cache-Control": "no-store" },
+      });
+    }
     for (const key of [...headers.keys()])
       if (/^(poppy-|signature$|signature-input$|signature-agent$)/i.test(key))
         headers.delete(key);
@@ -76,14 +88,6 @@ export async function route(
       new Request(request, { headers, redirect: "manual" }),
     );
     if (site) return result;
-    // Only public descriptions and immutable skill artifacts may be cached.
-    if (
-      ["GET", "HEAD"].includes(request.method) &&
-      (url.pathname === "/openapi.json" ||
-        url.pathname === "/.well-known/oauth-protected-resource" ||
-        url.pathname.startsWith("/poppy/skills/"))
-    )
-      return result;
     const response = new Response(result.body, result);
     response.headers.set("Cache-Control", "private, no-store");
     return response;
@@ -91,4 +95,3 @@ export async function route(
     return reject(503);
   }
 }
-export default { fetch: route };

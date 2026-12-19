@@ -1,7 +1,6 @@
 import { test, expect, vi } from "vitest";
 import { route } from "../src/byo-cdn";
-const web = "https://www.shop.example",
-  api = "https://api.shop.example";
+const web = "https://www.shop.example";
 function setup() {
   const fetch = vi.fn(async (request: Request) => new Response(request.url));
   const pap = vi.fn(async (request: Request) => new Response(request.url));
@@ -9,7 +8,7 @@ function setup() {
     SITE_GATE: { fetch },
     PAP_GATE: { fetch: pap },
     SITE_ORIGIN: web,
-    API_ORIGIN: api,
+    CONTENT_ROOT: "/",
   };
 }
 test("public discovery drops credentials and never consults the website gate", async () => {
@@ -54,7 +53,7 @@ test("OIDC callback and content keep the browser cookie and query but strip spoo
 });
 test("signed requests keep their external target and never fall back on failure", async () => {
   const env = setup();
-  const req = new Request(api + "/orders/42/cancel?lang=en", {
+  const req = new Request(web + "/api/orders/42/cancel?lang=en", {
     method: "POST",
     body: "{}",
     headers: { "Poppy-Session": "proof", authorization: "Bearer example" },
@@ -68,7 +67,7 @@ test("signed requests keep their external target and never fall back on failure"
   expect(seen.headers.get("poppy-session")).toBe("proof");
   expect(seen.headers.get("authorization")).toBe("Bearer example");
   env.PAP_GATE.fetch.mockRejectedValueOnce(Error());
-  expect((await route(new Request(api + "/poppy/tasks"), env)).status).toBe(
+  expect((await route(new Request(web + "/poppy/tasks"), env)).status).toBe(
     503,
   );
   expect(env.SITE_GATE.fetch).not.toHaveBeenCalled();
@@ -76,12 +75,31 @@ test("signed requests keep their external target and never fall back on failure"
 test("mixed channels and unknown hosts never reach either service", async () => {
   const env = setup();
   for (const r of [
-    new Request(web + "/poppy/tasks"),
+    new Request(web + "/poppy/tasks", { headers: { cookie: "sid=1" } }),
     new Request(web, { headers: { authorization: "Bearer sample" } }),
-    new Request(api, { headers: { cookie: "sid=1" } }),
+    new Request(web + "/api/orders/42", { headers: { cookie: "sid=1" } }),
     new Request("https://unknown.example"),
   ])
     expect((await route(r, env)).status).toBeGreaterThanOrEqual(400);
   expect(env.SITE_GATE.fetch).not.toHaveBeenCalled();
   expect(env.PAP_GATE.fetch).not.toHaveBeenCalled();
+});
+test("the configured landing page leaves callbacks, assets and API targets intact", async () => {
+  const env = { ...setup(), CONTENT_ROOT: "/travel/" };
+  const landing = await route(new Request(web + "/?profile=retail"), env);
+  expect(landing.status).toBe(302);
+  expect(landing.headers.get("location")).toBe(web + "/travel/?profile=retail");
+  for (const path of [
+    "/products",
+    "/.auth/callback?code=test",
+    "/styles.css",
+    "/travel/help/bookings",
+  ]) {
+    await route(new Request(web + path), env);
+    expect(env.SITE_GATE.fetch.mock.calls.at(-1)![0].url).toBe(web + path);
+  }
+  await route(new Request(web + "/api/products"), env);
+  expect(env.PAP_GATE.fetch.mock.calls[0]![0].url).toBe(web + "/api/products");
+  env.CONTENT_ROOT = "//evil.example/";
+  expect((await route(new Request(web), env)).status).toBe(503);
 });

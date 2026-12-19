@@ -14,11 +14,11 @@
   "apis": [
     {
       "type": "openapi",
-      "url": "https://api.shop.example/openapi.json",
+      "url": "https://www.shop.example/openapi.json",
       "description": "Northbank Outfitters operations"
     }
   ],
   "tasks": {
-    "endpoint": "https://api.shop.example/poppy/tasks"
+    "endpoint": "https://www.shop.example/poppy/tasks"
   }
 }

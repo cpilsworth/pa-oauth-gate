@@ -1,3 +1,4 @@
+import { route } from "../src/byo-cdn";
 import { test, expect } from "vitest";
 import {
   base64url,
@@ -401,7 +402,7 @@ test("signed task discovery is tokenless, uncached, replay protected and isolate
     JSON.parse(readFileSync("examples/eds/" + x + ".json", "utf8"));
   const profile = {
     ...read("business-profile"),
-    api: origin,
+    site: origin,
     name: config.name,
   };
   const publication = await publish(
@@ -433,10 +434,17 @@ test("signed task discovery is tokenless, uncached, replay protected and isolate
     (await handle(await request("/poppy/tasks", await issue()))).status,
   ).toBe(400);
   expect(
-    (await handle(new Request(profile.site + "/poppy/tasks"))).status,
+    (await handle(new Request("https://other.example/poppy/tasks"))).status,
   ).toBe(400);
   expect((await handle(await request("/accounts/1/balance"))).status).toBe(404);
   expect(
-    (await handle(await request("/orders/O42", await issue()))).status,
+    (
+      await route(await request("/api/orders/O42", await issue()), {
+        SITE_ORIGIN: origin,
+        CONTENT_ROOT: "/",
+        PAP_GATE: { fetch: handle },
+        SITE_GATE: { fetch: async () => new Response(null, { status: 404 }) },
+      })
+    ).status,
   ).toBe(200);
 });

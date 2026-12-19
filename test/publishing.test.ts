@@ -12,14 +12,11 @@ const release = await publish(profile, sheet, registry);
 test("company profile publishes only selected services and advertises the actual tasks endpoint", () => {
   const doc = release.siteDocs["/.well-known/poppy.json"];
   expect(doc.organization.domain).toBe("www.shop.example");
-  expect(doc.tasks.endpoint).toBe(profile.api + "/poppy/tasks");
-  expect(doc.apis[0]?.url).toBe(profile.api + "/openapi.json");
+  expect(doc.tasks.endpoint).toBe(profile.site + "/poppy/tasks");
+  expect(doc.apis[0]?.url).toBe(profile.site + "/openapi.json");
   expect(
     release.siteDocs["/.well-known/oauth-protected-resource"].resource,
   ).toBe(profile.site);
-  expect(
-    release.apiDocs["/.well-known/oauth-protected-resource"].resource,
-  ).toBe(profile.api);
   expect(Object.keys(doc.auth.scopes)).toEqual([
     "orders:read",
     "orders:cancel",
@@ -55,7 +52,7 @@ test("each indexed artifact has the advertised bytes, name, description and HTTP
   expect(
     publicationResponse(
       release,
-      new Request(profile.api + "/poppy/skills/missing"),
+      new Request(profile.site + "/poppy/skills/missing"),
     )?.status,
   ).toBe(404);
   expect(
@@ -96,5 +93,19 @@ test("an editorial update changes only its own artifact and grants no extra scop
   expect(revised.tasks.skill_index!.skills[1]).toEqual(
     release.tasks.skill_index!.skills[1],
   );
-  expect(revised.apiDocs).toEqual(release.apiDocs);
+  expect(revised.siteDocs).toEqual(release.siteDocs);
+});
+test("travel replaces retail on the same domain", async () => {
+  const travel = await publish(
+    file("travel/business-profile"),
+    file("travel/agent-content"),
+    registry,
+  );
+  expect(travel.profile.site).toBe(profile.site);
+  expect(travel.mapping[0]?.help).toBe(profile.site + "/travel/help/bookings");
+  expect(Object.keys(travel.siteDocs["/openapi.json"].paths)).toEqual([
+    "/api/bookings/{bookingId}/change",
+  ]);
+  expect(travel.registry.match("GET", "/api/orders/O42")).toBeUndefined();
+  expect(travel.tasks.skill_index?.skills).toHaveLength(1);
 });

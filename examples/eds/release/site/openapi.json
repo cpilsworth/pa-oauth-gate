@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "https://api.shop.example"
+      "url": "https://www.shop.example"
     }
   ],
   "components": {
@@ -18,7 +18,7 @@
     }
   },
   "paths": {
-    "/products": {
+    "/api/products": {
       "get": {
         "operationId": "products",
         "summary": "Browse products",
@@ -43,7 +43,7 @@
         }
       }
     },
-    "/orders/{orderId}": {
+    "/api/orders/{orderId}": {
       "get": {
         "operationId": "read",
         "summary": "Read an order",
@@ -84,7 +84,7 @@
         }
       }
     },
-    "/orders/{orderId}/cancel": {
+    "/api/orders/{orderId}/cancel": {
       "post": {
         "operationId": "cancel",
         "summary": "Request cancellation",

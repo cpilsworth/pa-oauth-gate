@@ -69,7 +69,7 @@ export function gateway(c: Config) {
   if (
     pub &&
     (c.registry ||
-      c.origin !== pub.profile.api ||
+      c.origin !== pub.profile.site ||
       c.name !== pub.profile.name ||
       c.issuer !== pub.profile.issuer)
   )

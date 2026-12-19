@@ -10,17 +10,25 @@ import {
 import { resolve, dirname, join } from "node:path";
 import { publish, schemas } from "../dist/protocol.js";
 import { compile, examples } from "../dist/services.js";
+const args = process.argv.slice(2);
+const travel = args.length === 1 && args[0] === "travel";
 const [
   profileFile = "examples/eds/business-profile.json",
   sheetFile = "examples/eds/agent-content.json",
   output = "examples/eds/release",
-] = process.argv.slice(2);
+] = travel
+  ? [
+      "examples/eds/travel/business-profile.json",
+      "examples/eds/travel/agent-content.json",
+    ]
+  : args;
 const read = async (path) => JSON.parse(await readFile(path, "utf8"));
 const profile = await read(profileFile),
   sheet = await read(sheetFile);
 const result = await publish(profile, sheet, compile(examples));
 const dir = resolve(output);
 if (
+  !travel &&
   dir === resolve("examples/eds/release") &&
   (profileFile !== "examples/eds/business-profile.json" ||
     sheetFile !== "examples/eds/agent-content.json")
@@ -39,11 +47,12 @@ async function write(path, data) {
 try {
   for (const [path, data] of Object.entries(result.siteDocs))
     await write("site" + path, data);
-  for (const [path, data] of Object.entries({
-    ...result.apiDocs,
-    ...result.files,
-  }))
-    await write("api" + path, data);
+  for (const [path, data] of Object.entries(result.files))
+    await write("site" + path, data);
+  await write("private/routing.json", {
+    SITE_ORIGIN: result.profile.site,
+    CONTENT_ROOT: result.profile.contentRoot,
+  });
   await write("private/tasks-preview.json", result.tasks);
   await write("private/mapping.json", result.mapping);
   await write("private/inputs.json", { profile, sheet });

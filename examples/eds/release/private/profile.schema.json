@@ -12,9 +12,10 @@
       "type": "string",
       "pattern": "^https:\\/\\/[a-z0-9.-]+(?::\\d+)?$"
     },
-    "api": {
+    "contentRoot": {
+      "default": "/",
       "type": "string",
-      "pattern": "^https:\\/\\/[a-z0-9.-]+(?::\\d+)?$"
+      "pattern": "^\\/(?:[a-z0-9_-]+\\/)*$"
     },
     "issuer": {
       "type": "string",
@@ -95,7 +96,7 @@
   "required": [
     "name",
     "site",
-    "api",
+    "contentRoot",
     "issuer",
     "locale",
     "services",

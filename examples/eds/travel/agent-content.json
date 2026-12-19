@@ -1,0 +1,20 @@
+{
+  ":type": "sheet",
+  "total": 1,
+  "offset": 0,
+  "limit": 1,
+  "columns": [
+    "id",
+    "title",
+    "description",
+    "helpPath"
+  ],
+  "data": [
+    {
+      "id": "change-booking",
+      "title": "Change a booking",
+      "description": "Request a change to an existing travel booking. Customer confirmation may be required.",
+      "helpPath": "/help/bookings"
+    }
+  ]
+}

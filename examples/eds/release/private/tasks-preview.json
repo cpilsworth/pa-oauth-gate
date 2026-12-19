@@ -20,15 +20,15 @@
         "name": "check-order",
         "description": "Find the current status of a specific order when a customer supplies the order reference.",
         "type": "skill-md",
-        "url": "https://api.shop.example/poppy/skills/b7a23b14ae8221fea64c01fa54b9be3ccad7cc7663b183d0f3347896e2627be5/check-order/SKILL.md",
-        "digest": "sha256:b7a23b14ae8221fea64c01fa54b9be3ccad7cc7663b183d0f3347896e2627be5"
+        "url": "https://www.shop.example/poppy/skills/dbfa5c756185e3b9824af84d2e689ff7ee89bf967212fc1525217cf79f516c29/check-order/SKILL.md",
+        "digest": "sha256:dbfa5c756185e3b9824af84d2e689ff7ee89bf967212fc1525217cf79f516c29"
       },
       {
         "name": "cancel-order",
         "description": "Check the selected order and request cancellation when the customer wants to stop delivery. Confirmation may be needed.",
         "type": "skill-md",
-        "url": "https://api.shop.example/poppy/skills/5cae5e1455e5dc11fc07b74a5c76a2ee70977d28a4f2bf985cb7350869f44497/cancel-order/SKILL.md",
-        "digest": "sha256:5cae5e1455e5dc11fc07b74a5c76a2ee70977d28a4f2bf985cb7350869f44497"
+        "url": "https://www.shop.example/poppy/skills/925de7e9e91e1511a5fff707012f81ba9d21171beeb0798615056d78df795212/cancel-order/SKILL.md",
+        "digest": "sha256:925de7e9e91e1511a5fff707012f81ba9d21171beeb0798615056d78df795212"
       }
     ]
   }

@@ -1,24 +1,34 @@
 {
   "name": "pa-eds-ingress",
-  "main": "../../src/byo-cdn.ts",
+  "main": "worker.ts",
   "compatibility_date": "2026-12-19",
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "www.shop.example/*", "zone_name": "shop.example" },
-    { "pattern": "api.shop.example/*", "zone_name": "shop.example" }
+    {
+      "pattern": "www.shop.example/*",
+      "zone_name": "shop.example"
+    }
   ],
-  "vars": {
-    "SITE_ORIGIN": "https://www.shop.example",
-    "API_ORIGIN": "https://api.shop.example"
-  },
   "services": [
-    { "binding": "SITE_GATE", "service": "oidc-worker-gate" },
-    { "binding": "PAP_GATE", "service": "pa-oauth-gate" }
+    {
+      "binding": "SITE_GATE",
+      "service": "oidc-worker-gate"
+    },
+    {
+      "binding": "PAP_GATE",
+      "service": "pa-oauth-gate"
+    }
   ],
   "observability": {
     "enabled": true,
-    "logs": { "enabled": true, "invocation_logs": false },
-    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
   }
 }

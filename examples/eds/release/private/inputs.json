@@ -2,7 +2,6 @@
   "profile": {
     "name": "Northbank Outfitters",
     "site": "https://www.shop.example",
-    "api": "https://api.shop.example",
     "issuer": "https://issuer.example",
     "locale": "en-GB",
     "services": [
@@ -28,7 +27,8 @@
         "kind": "excluded",
         "id": "close-account"
       }
-    ]
+    ],
+    "contentRoot": "/"
   },
   "sheet": {
     ":type": "sheet",

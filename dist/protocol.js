@@ -390,7 +390,7 @@ var ref = z2.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z][a-zA-Z0-9_-]*$/);
 var profileSchema = z2.strictObject({
   name: text,
   site: origin,
-  api: origin,
+  contentRoot: z2.string().regex(/^\/(?:[a-z0-9_-]+\/)*$/).default("/"),
   issuer: z2.string().url(),
   locale: z2.string().regex(/^[a-z]{2}(?:-[A-Z]{2})?$/),
   services: z2.array(z2.string().min(1)).min(1),
@@ -438,26 +438,28 @@ function freeze2(x) {
 async function publish(input, content, catalogue) {
   const p = profileSchema.parse(input), sheet = sheetSchema.parse(content);
   const issuer = new URL(p.issuer);
-  if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.search || issuer.hash || [p.site, p.api].some((x) => new URL(x).origin !== x))
+  if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.search || issuer.hash || new URL(p.site).origin !== p.site || /^\/(api|poppy)\//.test(p.contentRoot))
     throw Error("Invalid origin or issuer");
   const selected = catalogue.services.filter((s) => p.services.includes(s.id));
   if (selected.length !== p.services.length)
     throw Error("Missing or repeated service");
-  const registry = compile(selected);
-  for (const s of selected)
-    for (const op of s.operations) {
-      const first = op.path.split("/")[1];
-      if (first === "poppy" || first.startsWith("{"))
-        throw Error("Reserved publishing route");
-    }
+  const registry = compile(
+    selected.map((service) => ({
+      ...service,
+      operations: service.operations.map((op) => ({
+        ...op,
+        path: "/api" + op.path
+      }))
+    }))
+  );
   const rows = new Map(sheet.data.map((r) => [r.id, r]));
   if (sheet.total !== sheet.data.length || rows.size !== sheet.total || rows.size !== p.journeys.length || new Set(p.journeys.map((j) => j.id)).size !== p.journeys.length)
     throw Error("Incomplete sheet or duplicate ID");
-  const docs = registry.documents(p.api, p.issuer, p.name);
-  const apiUrl = p.api + "/openapi.json";
+  const docs = registry.documents(p.site, p.issuer, p.name);
+  const apiUrl = p.site + "/openapi.json";
   const resolve = (key) => {
     const [service, id] = key.split(".");
-    const op = selected.find((x) => x.id === service)?.operations.find((x) => x.id === id);
+    const op = registry.services.find((x) => x.id === service)?.operations.find((x) => x.id === id);
     if (!op || op.agent.access === "prohibited")
       throw Error("Unpublished operation " + key);
     return op;
@@ -467,7 +469,7 @@ async function publish(input, content, catalogue) {
   for (const journey of p.journeys) {
     const copy = rows.get(journey.id);
     if (!copy) throw Error("Missing content for " + journey.id);
-    const help = p.site + copy.helpPath;
+    const help = p.site + p.contentRoot.slice(0, -1) + copy.helpPath;
     if (journey.kind === "excluded") {
       const references = [{ type: "web", url: help }];
       if (journey.alternativeOperation)
@@ -515,7 +517,7 @@ async function publish(input, content, catalogue) {
       name: copy.id,
       description: copy.description,
       type: "skill-md",
-      url: p.api + path,
+      url: p.site + path,
       digest: "sha256:" + hash
     });
     mapping.push({
@@ -529,15 +531,9 @@ async function publish(input, content, catalogue) {
   const poppy = {
     ...docs["/.well-known/poppy.json"],
     organization: { name: p.name, domain: new URL(p.site).host },
-    tasks: { endpoint: p.api + endpoint }
+    tasks: { endpoint: p.site + endpoint }
   };
-  const siteDocs = {
-    "/.well-known/poppy.json": poppy,
-    "/.well-known/oauth-protected-resource": {
-      ...docs["/.well-known/oauth-protected-resource"],
-      resource: p.site
-    }
-  };
+  const siteDocs = { ...docs, "/.well-known/poppy.json": poppy };
   const tasks = {
     excluded_tasks,
     ...skills.length ? { skill_index: { $schema: indexSchema, skills } } : {}
@@ -548,11 +544,7 @@ async function publish(input, content, catalogue) {
     siteDocs,
     tasks,
     files,
-    mapping,
-    apiDocs: {
-      "/openapi.json": docs["/openapi.json"],
-      "/.well-known/oauth-protected-resource": docs["/.well-known/oauth-protected-resource"]
-    }
+    mapping
   });
 }
 function publicationResponse(pub, request) {
@@ -560,13 +552,11 @@ function publicationResponse(pub, request) {
   let body, markdown = false;
   if (origin2 === pub.profile.site && Object.hasOwn(pub.siteDocs, pathname))
     body = JSON.stringify(pub.siteDocs[pathname]);
-  else if (origin2 === pub.profile.api && pathname.startsWith(prefix)) {
+  else if (origin2 === pub.profile.site && pathname.startsWith(prefix)) {
     body = pub.files[pathname];
     markdown = true;
     if (!body) return new Response(null, { status: 404 });
-  } else if (origin2 === pub.profile.api && Object.hasOwn(pub.apiDocs, pathname))
-    body = JSON.stringify(pub.apiDocs[pathname]);
-  else return null;
+  } else return null;
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   return new Response(request.method === "HEAD" ? null : body, {
@@ -714,7 +704,7 @@ function gateway(c) {
   if (new URL(c.origin).origin !== c.origin || !c.origin.startsWith("https://") || new URL(c.client).protocol !== "https:" || new URL(c.issuer).protocol !== "https:")
     throw Error("Invalid origins");
   const pub = c.publication;
-  if (pub && (c.registry || c.origin !== pub.profile.api || c.name !== pub.profile.name || c.issuer !== pub.profile.issuer))
+  if (pub && (c.registry || c.origin !== pub.profile.site || c.name !== pub.profile.name || c.issuer !== pub.profile.issuer))
     throw Error("Publication and gateway configuration differ");
   const registry = pub?.registry ?? c.registry ?? compile([retail]);
   const { scopes } = registry;

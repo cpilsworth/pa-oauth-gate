@@ -1,0 +1,19 @@
+{
+  "name": "Northbank Travel",
+  "site": "https://www.shop.example",
+  "issuer": "https://issuer.example",
+  "locale": "en-GB",
+  "services": [
+    "travel"
+  ],
+  "journeys": [
+    {
+      "kind": "skill",
+      "id": "change-booking",
+      "steps": [
+        "travel.rebook"
+      ]
+    }
+  ],
+  "contentRoot": "/travel/"
+}
