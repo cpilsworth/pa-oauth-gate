@@ -3,7 +3,8 @@ import type { Actor, RuleFor, UserId } from "../domain";
 export type Facts = Readonly<Record<string, string | number | boolean>>;
 export interface Context {
   owner?: UserId;
-  validToken: boolean;
+  // "unknown": the grant authority could not be reached to check the token.
+  validToken: boolean | "unknown";
   scopes: readonly string[];
   facts?: Facts;
 }
@@ -16,16 +17,21 @@ export interface Match {
 export function required(op: Operation) {
   return "scopes" in op.agent ? op.agent.scopes : [];
 }
+// D02: the operation is closed to this caller's channel.
+export function prohibited(op: Operation, a: Actor) {
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  return op.human === "prohibited" || mode === "prohibited";
+}
+// Rules are checked in catalogue order. D01 applies only where the decision
+// needs a dependency that is unavailable: token validity or trusted facts.
 export function authorise(op: Operation, a: Actor, c: Context): RuleFor<"D"> {
-  const agent = a.kind === "agent",
-    mode = agent ? op.agent.access : op.human;
-  if (op.human === "prohibited" || mode === "prohibited") return "D02";
-  if (
-    a.kind === "agent" &&
-    a.token &&
-    (!c.validToken || a.proof.client !== a.token.client)
-  )
-    return "D03";
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  if (prohibited(op, a)) return "D02";
+  if (a.kind === "agent" && a.token) {
+    if (a.proof.client !== a.token.client) return "D03";
+    if (c.validToken === "unknown") return "D01";
+    if (!c.validToken) return "D03";
+  }
   if (mode === "public") return "D04";
   if (a.kind === "guest") return "D05";
   if (a.kind === "agent" && !a.token) return "D06";
@@ -33,8 +39,11 @@ export function authorise(op: Operation, a: Actor, c: Context): RuleFor<"D"> {
   if (!user) return "D07";
   if (op.ownership === "required" && !c.owner) return "D01";
   if (op.ownership === "required" && user !== c.owner) return "D07";
-  if (a.kind === "direct")
-    return op.human === "mfa" && !a.fresh ? "D09" : "D11";
+  if (a.kind === "direct") {
+    if ((op.human === "mfa" || op.human === "approval") && !a.fresh)
+      return "D09";
+    return op.human === "approval" ? "D10" : "D11";
+  }
   const p = op.agent;
   if (
     !("scopes" in p) ||
@@ -116,7 +125,8 @@ export function compile(inputs: readonly unknown[]) {
         throw Error("Public operations must be unowned reads");
       if (
         (op.human === "prohibited" && op.agent.access !== "prohibited") ||
-        (op.agent.access === "public" && op.human !== "public")
+        (op.agent.access === "public" && op.human !== "public") ||
+        (op.human === "approval" && op.agent.access !== "approval")
       )
         throw Error("Delegation exceeds human access");
       const needs = required(op);

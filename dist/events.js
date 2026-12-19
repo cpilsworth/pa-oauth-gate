@@ -50,8 +50,8 @@ var labels = {
 var base = "connect grant ";
 var full = base + "expand allow ";
 var proposal = full + "cancel ";
-var ready = proposal + "approve ";
-var both = "guest login guest public read " + base + "read cancel expand allow cancel approve ";
+var ready = proposal + "login step mfa approve ";
+var both = "guest login guest public read " + base + "read cancel expand allow cancel step mfa approve ";
 var paths = [
   both + "commit done",
   both + "disconnect commit guest",
@@ -67,7 +67,7 @@ var paths = [
   full + "security",
   "login secure step fail",
   ready + "change commit",
-  "login " + ready + "disconnect commit guest",
+  ready + "disconnect commit guest",
   ready + "commit commit done",
   base + "down",
   base + "read swap",

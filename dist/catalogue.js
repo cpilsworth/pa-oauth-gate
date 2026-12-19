@@ -2,6 +2,12 @@
 var model = {
   version: "0.3",
   semantics: "First applicable decision wins. = retains source. Typed guards live in src/engine.ts.",
+  owners: {
+    gateway: "Enforced by this repository's Worker. The runtime must match the rule's guard and effect.",
+    issuer: "Owned by the OAuth issuer and grant store. The gateway relies on it as a stated obligation.",
+    service: "Owned by the business service. The gateway relies on it as a stated obligation.",
+    unimplemented: "Modelled but not implemented. The gateway gives the fallback named by the deciding rule."
+  },
   machines: [
     {
       id: "A",
@@ -13,7 +19,8 @@ var model = {
           event: "browser",
           guard: "valid company session",
           target: "Direct",
-          effect: "Attach verified account"
+          effect: "Attach verified account",
+          owner: "gateway"
         },
         {
           id: "A02",
@@ -21,7 +28,8 @@ var model = {
           event: "browser",
           guard: "absent or expired session",
           target: "Guest",
-          effect: "Clear stale cookie"
+          effect: "Clear stale cookie",
+          owner: "gateway"
         },
         {
           id: "A03",
@@ -29,7 +37,8 @@ var model = {
           event: "pap",
           guard: "unsupported or absent version",
           target: "Rejected",
-          effect: "400 version_unsupported"
+          effect: "400 version_unsupported",
+          owner: "gateway"
         },
         {
           id: "A04",
@@ -37,7 +46,8 @@ var model = {
           event: "pap",
           guard: "compatible version",
           target: "Checking",
-          effect: "Verify session proof"
+          effect: "Verify session proof",
+          owner: "gateway"
         },
         {
           id: "A05",
@@ -45,7 +55,8 @@ var model = {
           event: "invalid",
           guard: "missing or failed proof, binding or client check",
           target: "Rejected",
-          effect: "400 invalid_session"
+          effect: "400 invalid_session",
+          owner: "gateway"
         },
         {
           id: "A06",
@@ -53,7 +64,8 @@ var model = {
           event: "ended",
           guard: "verified but ended or valid token changes pinned account",
           target: "Rejected",
-          effect: "400 session_ended"
+          effect: "400 session_ended",
+          owner: "gateway"
         },
         {
           id: "A07",
@@ -61,7 +73,8 @@ var model = {
           event: "verified",
           guard: "live or new session",
           target: "Agent",
-          effect: "Record continuity and pass token evidence to D"
+          effect: "Record continuity and pass token evidence to D",
+          owner: "gateway"
         },
         {
           id: "A08",
@@ -69,7 +82,8 @@ var model = {
           event: "conflict",
           guard: "mixed credentials or channel mismatch",
           target: "Rejected",
-          effect: "400 bad_request"
+          effect: "400 mixed_credentials, or bad_request for a cookie on an agent-only gateway",
+          owner: "gateway"
         }
       ],
       initial: "New"
@@ -84,7 +98,8 @@ var model = {
           event: "start",
           guard: "fresh login attempt",
           target: "Pending",
-          effect: "Begin code flow with PKCE"
+          effect: "Begin code flow with PKCE",
+          owner: "gateway"
         },
         {
           id: "H02",
@@ -92,7 +107,8 @@ var model = {
           event: "callback",
           guard: "correlation and issuer match",
           target: "Checking",
-          effect: "Redeem once and verify ID token"
+          effect: "Redeem once and verify ID token",
+          owner: "gateway"
         },
         {
           id: "H03",
@@ -100,7 +116,8 @@ var model = {
           event: "invalid",
           guard: "mismatch, refusal or timeout",
           target: "Out",
-          effect: "Clear attempt"
+          effect: "Clear attempt",
+          owner: "gateway"
         },
         {
           id: "H04",
@@ -108,7 +125,8 @@ var model = {
           event: "success",
           guard: "validated tokens and subject",
           target: "In",
-          effect: "Rotate session and record assurance"
+          effect: "Rotate session and record assurance",
+          owner: "gateway"
         },
         {
           id: "H05",
@@ -116,7 +134,8 @@ var model = {
           event: "failure",
           guard: "exchange or validation fails",
           target: "Out",
-          effect: "Clear attempt"
+          effect: "Clear attempt",
+          owner: "gateway"
         },
         {
           id: "H06",
@@ -124,7 +143,8 @@ var model = {
           event: "stepUp",
           guard: "operation requires stronger evidence",
           target: "Elevating",
-          effect: "Issue bound challenge"
+          effect: "Issue bound challenge",
+          owner: "unimplemented"
         },
         {
           id: "H07",
@@ -132,7 +152,8 @@ var model = {
           event: "success",
           guard: "same account and valid fresh proof",
           target: "In",
-          effect: "Update assurance"
+          effect: "Update assurance",
+          owner: "unimplemented"
         },
         {
           id: "H08",
@@ -140,7 +161,8 @@ var model = {
           event: "failure",
           guard: "original session still valid",
           target: "In",
-          effect: "Keep old assurance and refuse operation"
+          effect: "Keep old assurance and refuse operation",
+          owner: "unimplemented"
         },
         {
           id: "H09",
@@ -148,7 +170,8 @@ var model = {
           event: "expire",
           guard: "timeout or logout",
           target: "Out",
-          effect: "Invalidate browser session"
+          effect: "Invalidate browser session",
+          owner: "gateway"
         }
       ],
       initial: "Out"
@@ -163,7 +186,8 @@ var model = {
           event: "request",
           guard: "user initiates connection",
           target: "Pending",
-          effect: "Request consent for specified scopes"
+          effect: "Request consent for specified scopes",
+          owner: "issuer"
         },
         {
           id: "G02",
@@ -171,7 +195,8 @@ var model = {
           event: "refuse",
           guard: "declined, expired or failed",
           target: "Absent",
-          effect: "Issue nothing"
+          effect: "Issue nothing",
+          owner: "issuer"
         },
         {
           id: "G03",
@@ -179,7 +204,8 @@ var model = {
           event: "issue",
           guard: "user approved and issuer completed exchange",
           target: "Live",
-          effect: "Record actual nonempty granted subset"
+          effect: "Record actual nonempty granted subset",
+          owner: "issuer"
         },
         {
           id: "G04",
@@ -187,7 +213,8 @@ var model = {
           event: "expand",
           guard: "additional permission sought",
           target: "Extending",
-          effect: "Keep prior grant effective"
+          effect: "Keep prior grant effective",
+          owner: "issuer"
         },
         {
           id: "G05",
@@ -195,7 +222,8 @@ var model = {
           event: "decline",
           guard: "refusal or timeout",
           target: "Live",
-          effect: "Keep existing scopes"
+          effect: "Keep existing scopes",
+          owner: "issuer"
         },
         {
           id: "G06",
@@ -203,7 +231,8 @@ var model = {
           event: "issue",
           guard: "successful authorised replacement",
           target: "Live",
-          effect: "Store actual grant and increment version"
+          effect: "Store actual grant and increment version",
+          owner: "issuer"
         },
         {
           id: "G07",
@@ -211,7 +240,8 @@ var model = {
           event: "refresh",
           guard: "valid refresh for this grant",
           target: "=",
-          effect: "Issue permitted subset without widening grant"
+          effect: "Issue permitted subset without widening grant",
+          owner: "issuer"
         },
         {
           id: "G08",
@@ -219,7 +249,8 @@ var model = {
           event: "revoke",
           guard: "disconnect, grant expiry or confirmed revocation",
           target: "Closed",
-          effect: "Increment version and block use"
+          effect: "Increment version and block use",
+          owner: "issuer"
         },
         {
           id: "G09",
@@ -227,7 +258,8 @@ var model = {
           event: "reconnect",
           guard: "fresh user initiation",
           target: "Pending",
-          effect: "Create separate attempt and preserve closed grant history"
+          effect: "Create separate attempt and preserve closed grant history",
+          owner: "issuer"
         }
       ],
       initial: "Absent"
@@ -240,17 +272,19 @@ var model = {
           id: "D01",
           sources: ["Evaluate"],
           event: "check",
-          guard: "policy or authority dependency unavailable",
+          guard: "a policy or authority dependency this decision needs is unavailable",
           target: "Unavailable",
-          effect: "503"
+          effect: "503",
+          owner: "gateway"
         },
         {
           id: "D02",
           sources: ["Evaluate"],
           event: "check",
-          guard: "unknown operation or prohibited channel",
+          guard: "unknown operation, prohibited channel or failed deny condition",
           target: "Denied",
-          effect: "403"
+          effect: "403 forbidden after actor verification",
+          owner: "gateway"
         },
         {
           id: "D03",
@@ -258,7 +292,8 @@ var model = {
           event: "check",
           guard: "agent supplied expired, revoked or otherwise invalid token",
           target: "InvalidToken",
-          effect: "401 invalid_token"
+          effect: "401 invalid_token",
+          owner: "gateway"
         },
         {
           id: "D04",
@@ -266,7 +301,8 @@ var model = {
           event: "check",
           guard: "public action",
           target: "Allowed",
-          effect: "Serve public representation only"
+          effect: "Serve public representation only",
+          owner: "gateway"
         },
         {
           id: "D05",
@@ -274,7 +310,8 @@ var model = {
           event: "check",
           guard: "guest on protected browser page",
           target: "Login",
-          effect: "302 to OIDC"
+          effect: "302 to OIDC for pages, 401 login_required for API calls",
+          owner: "gateway"
         },
         {
           id: "D06",
@@ -282,7 +319,8 @@ var model = {
           event: "check",
           guard: "agent missing account token",
           target: "Challenge",
-          effect: "401 Bearer with required scope"
+          effect: "401 Bearer with required scope",
+          owner: "gateway"
         },
         {
           id: "D07",
@@ -290,7 +328,8 @@ var model = {
           event: "check",
           guard: "account lacks entitlement or ownership",
           target: "Denied",
-          effect: "403"
+          effect: "403",
+          owner: "gateway"
         },
         {
           id: "D08",
@@ -298,7 +337,8 @@ var model = {
           event: "check",
           guard: "agent lacks required effective scope",
           target: "MoreScope",
-          effect: "403 insufficient_scope with required scope"
+          effect: "403 insufficient_scope with required scope",
+          owner: "gateway"
         },
         {
           id: "D09",
@@ -306,7 +346,8 @@ var model = {
           event: "check",
           guard: "direct session lacks mandated assurance",
           target: "StepUp",
-          effect: "Start H challenge"
+          effect: "403 mfa_required",
+          owner: "gateway"
         },
         {
           id: "D10",
@@ -314,7 +355,8 @@ var model = {
           event: "check",
           guard: "confirmation required and no matching approval",
           target: "Approval",
-          effect: "Create or report pending T, no mutation"
+          effect: "202 approval_required. The service creates or reports pending T, no mutation",
+          owner: "gateway"
         },
         {
           id: "D11",
@@ -322,7 +364,8 @@ var model = {
           event: "check",
           guard: "all applicable checks pass",
           target: "Allowed",
-          effect: "Read or submit conditional commit"
+          effect: "Read or submit conditional commit",
+          owner: "gateway"
         }
       ],
       initial: "Evaluate"
@@ -337,7 +380,8 @@ var model = {
           event: "propose",
           guard: "eligible request, unique operation ID",
           target: "Waiting",
-          effect: "Display immutable operation to account holder"
+          effect: "Display immutable operation to account holder",
+          owner: "service"
         },
         {
           id: "T02",
@@ -345,7 +389,8 @@ var model = {
           event: "confirm",
           guard: "same account, fresh required assurance and exact details",
           target: "Approved",
-          effect: "Record one-use confirmation"
+          effect: "Record one-use confirmation",
+          owner: "service"
         },
         {
           id: "T03",
@@ -353,7 +398,8 @@ var model = {
           event: "decline",
           guard: "customer refuses",
           target: "Rejected",
-          effect: "Close without mutation"
+          effect: "Close without mutation",
+          owner: "service"
         },
         {
           id: "T04",
@@ -361,7 +407,8 @@ var model = {
           event: "invalidate",
           guard: "expiry, changed details or authority withdrawn",
           target: "Cancelled",
-          effect: "Discard approval"
+          effect: "Discard approval",
+          owner: "service"
         },
         {
           id: "T05",
@@ -369,7 +416,8 @@ var model = {
           event: "submit",
           guard: "fresh request with matching operation",
           target: "Checking",
-          effect: "Rerun A and D with current facts"
+          effect: "Rerun A and D with current facts",
+          owner: "service"
         },
         {
           id: "T06",
@@ -377,7 +425,8 @@ var model = {
           event: "fail",
           guard: "decision other than Allowed or stale binding",
           target: "Cancelled",
-          effect: "No mutation"
+          effect: "No mutation",
+          owner: "service"
         },
         {
           id: "T07",
@@ -385,7 +434,8 @@ var model = {
           event: "commit",
           guard: "Allowed and atomic preconditions hold",
           target: "Committed",
-          effect: "Consume approval and persist command once"
+          effect: "Consume approval and persist command once",
+          owner: "service"
         },
         {
           id: "T08",
@@ -393,7 +443,8 @@ var model = {
           event: "complete",
           guard: "service confirms success",
           target: "Done",
-          effect: "Store result"
+          effect: "Store result",
+          owner: "service"
         },
         {
           id: "T09",
@@ -401,7 +452,8 @@ var model = {
           event: "unknown",
           guard: "uncertain delivery",
           target: "Reconciling",
-          effect: "Query by idempotency key"
+          effect: "Query by idempotency key",
+          owner: "service"
         },
         {
           id: "T10",
@@ -409,7 +461,8 @@ var model = {
           event: "complete",
           guard: "confirmed applied",
           target: "Done",
-          effect: "Store result"
+          effect: "Store result",
+          owner: "service"
         },
         {
           id: "T11",
@@ -417,7 +470,8 @@ var model = {
           event: "failed",
           guard: "confirmed no business effect",
           target: "Failed",
-          effect: "Require new proposal for retry"
+          effect: "Require new proposal for retry",
+          owner: "service"
         }
       ],
       initial: "None"
@@ -548,7 +602,7 @@ var model = {
       id: "I21",
       property: "No downgrade",
       stimulus: "Agent supplies invalid proof alongside browser cookie on PAP API",
-      expected: "400 bad_request, no direct fallback"
+      expected: "400 mixed_credentials, no direct fallback"
     },
     {
       id: "I22",

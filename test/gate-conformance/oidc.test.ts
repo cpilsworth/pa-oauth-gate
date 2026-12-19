@@ -6,9 +6,12 @@ import { loadConfig } from "../../src/browser/config";
 import { OidcClient } from "../../src/browser/oidc";
 import {
   readStateCookie,
+  readSession,
   mintSessionCookie,
+  idTokenKey,
   SESSION_COOKIE,
 } from "../../src/browser/session";
+import { kvGetFresh } from "../../src/browser/kv";
 import type { OidcConfig } from "../../src/browser/types";
 import { createMockOp, type BrokenMode, type MockOp } from "./mock-op";
 import { seedDiscovery, reqFor, getSetCookie, present } from "./helpers";
@@ -43,6 +46,7 @@ async function startThenCallback({
   errorParam,
   dropCode = false,
   wrongPkce = false,
+  heldSession,
 }: {
   startPath?: string;
   tamperState?: boolean;
@@ -50,6 +54,8 @@ async function startThenCallback({
   errorParam?: string;
   dropCode?: boolean;
   wrongPkce?: boolean;
+  /** A `name=value` session cookie the browser already holds when it calls back. */
+  heldSession?: string;
 } = {}) {
   const start = await oidc.startLogin(
     reqFor(startPath),
@@ -80,7 +86,9 @@ async function startThenCallback({
   if (errorParam) cbUrl.searchParams.set("error", errorParam);
   else if (!dropCode) cbUrl.searchParams.set("code", code);
   const cbReq = reqFor(cbUrl.pathname + cbUrl.search, {
-    cookie: `__Host-gate_login=${loginCookie}`,
+    cookie: [`__Host-gate_login=${loginCookie}`, heldSession]
+      .filter(Boolean)
+      .join("; "),
   });
   return {
     start,
@@ -117,6 +125,76 @@ describe("handleCallback", () => {
     const { res } = await startThenCallback({ tamperState: true });
     expect(res.status).toBe(400);
     expect(getSetCookie(res, SESSION_COOKIE)).toBeNull();
+  });
+  it("H03 a state mismatch burns the attempt server-side: the correct callback with the retained state cookie then fails", async () => {
+    const { start, saved, loginCookie, res } = await startThenCallback({
+      tamperState: true,
+    });
+    expect(res.status).toBe(400);
+    // The client ignores the clearing Set-Cookie and keeps the original state cookie.
+    const authUrl = new URL(present(start.headers.get("location"), "location"));
+    op.issueCode("code-retry", {
+      claims: { nonce: saved.nonce },
+      accessToken: "atk",
+      codeChallenge: authUrl.searchParams.get("code_challenge"),
+    });
+    const cbUrl = new URL("https://www.example.com/.auth/callback");
+    cbUrl.searchParams.set("state", saved.state);
+    cbUrl.searchParams.set("code", "code-retry");
+    const retry = await oidc.handleCallback(
+      reqFor(cbUrl.pathname + cbUrl.search, {
+        cookie: `__Host-gate_login=${loginCookie}`,
+      }),
+      cbUrl,
+    );
+    expect(retry.status).toBe(400);
+    expect(getSetCookie(retry, SESSION_COOKIE)).toBeNull();
+  });
+  it("H03 a callback with no state cookie has nothing to burn and still fails", async () => {
+    const cbUrl = new URL(
+      "https://www.example.com/.auth/callback?state=x&code=y",
+    );
+    const res = await oidc.handleCallback(
+      reqFor(cbUrl.pathname + cbUrl.search),
+      cbUrl,
+    );
+    expect(res.status).toBe(400);
+  });
+  it("H04 login while holding a valid session revokes the old session and issues a working new one", async () => {
+    const oldSetCookie = await mintSessionCookie(
+      { sub: "user-123", groups: [] },
+      config,
+      "old-id-token",
+    );
+    const oldCookie = `${SESSION_COOKIE}=${present(oldSetCookie.match(new RegExp(`${SESSION_COOKIE}=([^;]*)`))?.[1], "cookie value")}`;
+    const oldReq = () => reqFor("/members/x", { cookie: oldCookie });
+    const old = present(await readSession(oldReq(), config), "old session");
+    expect(await kvGetFresh(env.OIDC_CACHE, idTokenKey(old.jti))).toBe(
+      "old-id-token",
+    );
+
+    const { res } = await startThenCallback({ heldSession: oldCookie });
+    expect(res.status).toBe(302);
+    const newValue = present(getSetCookie(res, SESSION_COOKIE), "new session");
+
+    // The old session is rejected (and its stored id_token gone); the new one works.
+    expect(await readSession(oldReq(), config)).toBeNull();
+    expect(await kvGetFresh(env.OIDC_CACHE, idTokenKey(old.jti))).toBeNull();
+    const fresh = present(
+      await readSession(
+        reqFor("/members/x", { cookie: `${SESSION_COOKIE}=${newValue}` }),
+        config,
+      ),
+      "new session",
+    );
+    expect(fresh.jti).not.toBe(old.jti);
+  });
+  it("H04 login with a stale session cookie still succeeds (nothing to revoke)", async () => {
+    const { res } = await startThenCallback({
+      heldSession: `${SESSION_COOKIE}=garbage`,
+    });
+    expect(res.status).toBe(302);
+    expect(getSetCookie(res, SESSION_COOKIE)).toBeTruthy();
   });
   it("N12 OP error callback → handled, no session, no 500", async () => {
     const { res } = await startThenCallback({ errorParam: "access_denied" });

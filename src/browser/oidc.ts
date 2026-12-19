@@ -8,7 +8,7 @@ import {
   readSession,
   readStateCookie,
   requireMarker,
-  takeSessionIdToken,
+  revokeSession,
 } from "./session";
 import { timingSafeEqual } from "./encoding";
 import { errorResponse, requestId } from "./http";
@@ -61,8 +61,13 @@ export class OidcClient {
       return fail(req, 400, "invalid_login", "missing_or_expired_state");
 
     const returnedState = url.searchParams.get("state") || "";
-    if (!timingSafeEqual(returnedState, saved.state))
+    if (!timingSafeEqual(returnedState, saved.state)) {
+      // H03: an invalid callback burns the attempt server-side too, so a client
+      // that kept the state cookie cannot complete the correct callback later.
+      // Not swallowed: a state-store outage fails closed like the consume below.
+      await requireMarker(this.config)("consume", saved.state, saved.exp);
       return fail(req, 400, "invalid_login", "state_mismatch");
+    }
 
     if (!(await requireMarker(this.config)("consume", saved.state, saved.exp)))
       return fail(req, 400, "invalid_login", "state_replayed");
@@ -121,6 +126,11 @@ export class OidcClient {
       return fail(req, 400, "invalid_token", errorMessage(e));
     }
 
+    // H04: rotate. Revoke any session the browser already holds before minting the
+    // new one. If the state store is down this throws and no new session is minted.
+    const previous = await readSession(req, this.config);
+    if (previous) await revokeSession(previous, this.config);
+
     const sessionCookie = await mintSessionCookie(claims, this.config, idToken);
     const headers = new Headers({
       location: safeReturnTo(saved.returnTo, url.origin),
@@ -148,10 +158,11 @@ export class OidcClient {
     }
 
     const session = await readSession(req, this.config);
-    if (session)
-      await requireMarker(this.config)("logout", session.jti, session.exp);
-    // Resolve (and clean up) the server-side id_token kept for id_token_hint (M-3).
-    const idTokenHint = await takeSessionIdToken(session, this.config);
+    // Revoke, and resolve (and clean up) the server-side id_token kept for
+    // id_token_hint (M-3).
+    const idTokenHint = session
+      ? await revokeSession(session, this.config)
+      : null;
     const discovery: Partial<Discovery> = await getDiscovery(this.config).catch(
       () => ({}),
     );

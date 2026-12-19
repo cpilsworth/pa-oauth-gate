@@ -47,7 +47,7 @@ export const operation = z.strictObject({
       /^\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\})(?:\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\}))*$/,
     ),
   summary: z.string().trim().min(1).max(200),
-  human: z.enum(["public", "authenticated", "mfa", "prohibited"]),
+  human: z.enum(["public", "authenticated", "mfa", "approval", "prohibited"]),
   ownership: z.enum(["required", "none"]),
   agent,
 });

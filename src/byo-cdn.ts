@@ -13,10 +13,13 @@ const discovery = new Set([
   "/.well-known/poppy.json",
   "/.well-known/oauth-protected-resource",
 ]);
-const reject = (status: number) =>
-  new Response(null, {
+const reject = (status: number, error?: string) =>
+  new Response(error ? JSON.stringify({ error }) : null, {
     status,
-    headers: { "Cache-Control": "private, no-store" },
+    headers: {
+      "Cache-Control": "private, no-store",
+      ...(error ? { "Content-Type": "application/json" } : {}),
+    },
   });
 function stripUntrusted(headers: Headers) {
   for (const name of [...headers.keys()]) {
@@ -62,7 +65,7 @@ export async function route(
   if (site) {
     // Website access is governed by the OIDC gate. Do not copy bearer credentials
     // to EDS or interpret an agent request as a browser login.
-    if (agentHeaders(headers)) return reject(400);
+    if (agentHeaders(headers)) return reject(400, "bad_request");
     // A visible landing redirect keeps callbacks, canonical page URLs and policy paths intact.
     if (
       root !== "/" &&
@@ -79,7 +82,8 @@ export async function route(
     headers.has("cookie") &&
     (agentHeaders(headers) || url.pathname.startsWith("/poppy/"))
   )
-    return reject(400);
+    // A08: mixed browser and agent credentials never fall back to either.
+    return reject(400, "mixed_credentials");
   const service = site ? env.pages : env.api;
   try {
     // Keep the public target, verb and query intact, including on signed requests.

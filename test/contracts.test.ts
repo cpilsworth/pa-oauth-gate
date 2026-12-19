@@ -12,6 +12,7 @@ import {
   commitGuard,
   binding,
   type Prepared,
+  type Confirmation,
 } from "../src/services";
 import { proof, issue, other, owner } from "../src/fixtures";
 import { initial } from "../src/engine";
@@ -44,12 +45,12 @@ for (const s of examples) {
       a = agent(scopes);
     test(s.id + "/" + o.id + " direct and agent profiles", () => {
       expect(authorise(o, human, ctx)).toBe(
-        o.human === "public" ? "D04" : "D11",
+        { public: "D04", approval: "D10" }[o.human as string] ?? "D11",
       );
       expect(authorise(o, guest, ctx)).toBe(
         o.human === "public" ? "D04" : "D05",
       );
-      if (o.human === "mfa")
+      if (o.human === "mfa" || o.human === "approval")
         expect(authorise(o, { ...human, fresh: false }, ctx)).toBe("D09");
       expect(authorise(o, a, ctx)).toBe(
         {
@@ -161,16 +162,22 @@ test("conditional commit rechecks binding, versions, authority and exact expiry"
     assurance: "mfa" as const,
     confirmedAt: 1000,
   };
-  expect(guard(p, a, 1299, confirmation)).toBe(true);
-  expect(guard(p, a, 1300, confirmation)).toBe(false);
-  expect(guard(p, a, 1200)).toBe(false);
+  expect(guard(p, a, 1299, confirmation)).toBe("commit");
+  expect(guard(p, a, 1300, confirmation)).toBe("cancel");
+  expect(guard(p, a, 1200)).toBe("refuse");
   for (const x of [
     { ...p, detailsDigest: "changed" },
     { ...p, resourceVersion: "v2" },
     { ...p, policyVersion: "p2" },
     { ...p, context: { ...p.context, validToken: false } },
   ])
-    expect(guard(x, a, 1200, confirmation)).toBe(false);
+    expect(guard(x, a, 1200, confirmation)).toBe("cancel");
+  // Another principal cannot consume or cancel this approval.
+  const regranted = {
+    ...a,
+    token: { ...a.token, version: a.token.version + 1 },
+  };
+  expect(guard(p, regranted, 1200, confirmation)).toBe("refuse");
 });
 
 import { memoryService } from "../src/services";
@@ -210,6 +217,48 @@ test("single-process service accepts a prepared ID at most once", async () => {
   expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
 });
 
+test("a cancelled approval never revives, and a premature commit cancels nothing", async () => {
+  const match = registry.match("POST", "/orders/123/cancel")!,
+    scopes = required(match.operation),
+    actor = agent(scopes);
+  const prepared: Prepared = {
+    id: "two",
+    match,
+    resourceVersion: "a",
+    policyVersion: "b",
+    detailsDigest: "original",
+    context: { owner, validToken: true, scopes },
+  };
+  const expected = binding(prepared, actor);
+  let current = prepared,
+    confirmation: Confirmation | undefined;
+  const service = memoryService(
+    async () => prepared,
+    () => ({
+      current,
+      actor,
+      now: 1200,
+      ...(confirmation && { confirmation }),
+    }),
+    (p) => p.id,
+  );
+  // T stays Waiting: committing before confirmation is refused, not cancelled.
+  await expect(service.commit("two", commitGuard(expected))).rejects.toThrow();
+  confirmation = {
+    binding: expected,
+    account: owner,
+    assurance: "mfa",
+    confirmedAt: 1100,
+  };
+  // T04: the details change, so the approval is cancelled for good.
+  current = { ...prepared, detailsDigest: "changed" };
+  await expect(service.commit("two", commitGuard(expected))).rejects.toThrow();
+  current = prepared;
+  expect(commitGuard(expected)(current, actor, 1200, confirmation)).toBe(
+    "commit",
+  );
+  await expect(service.commit("two", commitGuard(expected))).rejects.toThrow();
+});
 test("direct cancellation needs matching confirmation and the same live MFA session", () => {
   const match = registry.match("POST", "/orders/123/cancel")!;
   const p: Prepared = {
@@ -229,13 +278,15 @@ test("direct cancellation needs matching confirmation and the same live MFA sess
     assurance: "mfa" as const,
     confirmedAt: 1000,
   };
-  expect(guard(p, actor, 1100)).toBe(false);
-  expect(guard(p, actor, 1100, confirmation)).toBe(true);
+  expect(guard(p, actor, 1100)).toBe("refuse");
+  expect(guard(p, actor, 1100, confirmation)).toBe("commit");
   expect(guard(p, { ...actor, session: "new-login" }, 1100, confirmation)).toBe(
-    false,
+    "refuse",
   );
-  expect(guard(p, { ...actor, fresh: false }, 1100, confirmation)).toBe(false);
-  expect(guard(p, actor, 1300, confirmation)).toBe(false);
+  expect(guard(p, { ...actor, fresh: false }, 1100, confirmation)).toBe(
+    "cancel",
+  );
+  expect(guard(p, actor, 1300, confirmation)).toBe("cancel");
 });
 test("contracts cannot grant public or prohibited human rights to an agent", () => {
   const service = examples.find((s) => s.id === "retail")!;
@@ -246,4 +297,37 @@ test("contracts cannot grant public or prohibited human rights to an agent", () 
       ]),
     ).toThrow("Delegation exceeds human access");
   }
+});
+test("human approval needs an agent approval policy, which supplies its expiry", () => {
+  const service = examples.find((s) => s.id === "retail")!,
+    read = service.operations.find((o) => o.id === "read")!;
+  expect(() =>
+    compile([
+      {
+        ...service,
+        operations: [{ ...read, method: "POST", human: "approval" }],
+      },
+    ]),
+  ).toThrow("Delegation exceeds human access");
+});
+test("an unreachable grant authority gives D01 only where the token matters", () => {
+  const retail = examples.find((s) => s.id === "retail")!,
+    op = (id: string) => retail.operations.find((o) => o.id === id)!;
+  for (const id of ["products", "read", "cancel"]) {
+    const a = agent(required(op(id)));
+    const ctx = {
+      owner,
+      scopes: required(op(id)),
+      validToken: "unknown" as const,
+    };
+    expect(authorise(op(id), a, ctx)).toBe("D01");
+    expect(authorise(op(id), { ...a, token: null }, ctx)).not.toBe("D01");
+  }
+  expect(
+    authorise(op("security"), agent([]), {
+      owner,
+      scopes: [],
+      validToken: "unknown",
+    }),
+  ).toBe("D02");
 });

@@ -16,6 +16,7 @@ import {
 import type { Actor, Token, Proof, UserId, Scope } from "../domain";
 import {
   compile,
+  prohibited,
   required,
   type Match,
   type Registry,
@@ -211,24 +212,23 @@ export function gateway(c: Config) {
         return json({ error: "unavailable" }, 503);
       }
     }
+    // Unknown and channel-prohibited operations are decided (D02) only after
+    // the caller has been verified, like every other decision.
     const match = registry.match(req.method, url.pathname);
-    if (!match) return json({ error: "not_found" }, 404);
-    const op = match.operation,
-      challenge = required(op).join(" ");
+    const op = match?.operation,
+      challenge = op ? required(op).join(" ") : "";
     const mode = channel(req, c.origin);
     if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
     if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
     if (mode === "browser" && c.browser) {
-      if (op.human === "prohibited") return json({ error: "not_found" }, 404);
+      let actor: Actor;
       try {
-        const actor = (await c.browser(req)) ?? { kind: "guest" as const };
-        return await resolveDecision(actor, [], true);
+        actor = (await c.browser(req)) ?? { kind: "guest" };
       } catch {
         return json({ error: "unavailable" }, 503);
       }
+      return resolveDecision(actor, [], true);
     }
-    if (op.agent.access === "prohibited")
-      return json({ error: "not_found" }, 404);
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -251,27 +251,38 @@ export function gateway(c: Config) {
       );
     if (token && token.client !== c.client)
       return json({ error: "invalid_session" }, 400);
+    // An unreachable grant authority leaves token validity unknown. The
+    // session check (A05/A06) still runs; the decision then gives D01 if it
+    // needs the token.
+    let allowed: readonly string[] | null | "unknown" = [];
+    if (token) allowed = await c.active(token).catch(() => "unknown" as const);
+    let accepted: string;
     try {
-      const allowed = token ? await c.active(token) : [];
-      const accepted = await c.accept({
+      accepted = await c.accept({
         ...evidence,
-        ...(token && allowed ? { account: token.account } : {}),
+        ...(token && Array.isArray(allowed) ? { account: token.account } : {}),
       });
-      if (accepted !== "ok") return json({ error: accepted }, 400);
-      const actor: Actor = { kind: "agent", proof: evidence.proof, token };
-      return await resolveDecision(actor, allowed ?? [], allowed !== null);
     } catch {
       return json({ error: "unavailable" }, 503);
     }
+    if (accepted !== "ok") return json({ error: accepted }, 400);
+    const actor: Actor = { kind: "agent", proof: evidence.proof, token };
+    return resolveDecision(
+      actor,
+      Array.isArray(allowed) ? allowed : [],
+      allowed === "unknown" ? "unknown" : allowed !== null,
+    );
     async function resolveDecision(
       actor: Actor,
       scopes: readonly string[],
-      validToken: boolean,
+      validToken: boolean | "unknown",
     ) {
+      if (!match || !op || prohibited(op, actor))
+        return json({ rule: "D02", error: "forbidden" }, 403);
       const account =
         actor.kind === "direct"
           ? actor.account
-          : actor.kind === "agent" && validToken
+          : actor.kind === "agent" && validToken === true
             ? actor.token?.account
             : undefined;
       let details: { owner?: UserId; facts?: Facts } = {};
@@ -281,11 +292,16 @@ export function gateway(c: Config) {
           (actor.kind === "agent" && op.agent.access === "conditional"))
       ) {
         if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
-        const found = await c.resolve(match!, account);
+        let found: Awaited<ReturnType<typeof c.resolve>>;
+        try {
+          found = await c.resolve(match, account);
+        } catch {
+          return json({ rule: "D01", error: "unavailable" }, 503);
+        }
         if (!found) return json({ error: "not_found" }, 404);
         details = found;
       }
-      const rule = decide(match!.service, op, actor, {
+      const rule = decide(op, actor, {
         ...details,
         validToken,
         scopes,

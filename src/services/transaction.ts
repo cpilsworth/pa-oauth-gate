@@ -10,9 +10,19 @@ export interface Prepared {
   readonly context: Context;
 }
 type Principal = Exclude<Actor, { kind: "guest" }>;
+function principal(a: Principal) {
+  if (a.kind === "direct") return ["direct", a.account, a.session];
+  if (!a.token) throw Error("Missing authority");
+  return [
+    "agent",
+    a.token.account,
+    a.proof.client,
+    a.token.grant,
+    a.token.version,
+  ];
+}
 export function binding(p: Prepared, a: Principal) {
   const { operation, params, service, version } = p.match;
-  if (a.kind === "agent" && !a.token) throw Error("Missing authority");
   return JSON.stringify([
     service,
     version,
@@ -22,15 +32,7 @@ export function binding(p: Prepared, a: Principal) {
     p.resourceVersion,
     p.policyVersion,
     p.detailsDigest,
-    a.kind === "direct"
-      ? ["direct", a.account, a.session]
-      : [
-          "agent",
-          a.token!.account,
-          a.proof.client,
-          a.token!.grant,
-          a.token!.version,
-        ],
+    principal(a),
   ]);
 }
 export interface Confirmation {
@@ -39,48 +41,57 @@ export interface Confirmation {
   assurance: "mfa";
   confirmedAt: number;
 }
+// commit: every check passes. cancel: the approval expired, its details changed
+// or the decision failed (T04/T06); it must never commit later. refuse: not this
+// principal's approval, or not confirmed yet; nothing changes.
+export type Verdict = "commit" | "cancel" | "refuse";
+export type Guard = (
+  current: Prepared,
+  actor: Principal,
+  now: number,
+  confirmation?: Confirmation,
+) => Verdict;
 export interface BusinessService<Input, Result> {
   prepare(input: Input, actor: Principal): Promise<Prepared>;
-  // Service must lock current facts, grant and approval and conditionally consume the ID.
-  commit(
-    id: string,
-    guard: (
-      current: Prepared,
-      actor: Principal,
-      now: number,
-      confirmation?: Confirmation,
-    ) => boolean,
-  ): Promise<Result>;
+  // Service must lock current facts, grant and approval, conditionally consume
+  // the ID and record a cancel verdict durably so the approval cannot revive.
+  commit(id: string, guard: Guard): Promise<Result>;
 }
-export function commitGuard(expected: string) {
-  return (
-    current: Prepared,
-    a: Principal,
-    now: number,
-    confirmation?: Confirmation,
-  ) => {
+export function commitGuard(expected: string): Guard {
+  return (current, a, now, confirmation) => {
     if (
       !Number.isSafeInteger(now) ||
       current.match.operation.method === "GET" ||
-      (a.kind === "agent" && (!a.token || a.token.expires <= now))
+      (a.kind === "agent" && !a.token) ||
+      (a.kind === "direct" && !a.session)
     )
-      return false;
-    if (binding(current, a) !== expected) return false;
+      return "refuse";
+    // Principals are unique per session and grant version, so a binding for
+    // another principal can never match: refuse without touching the approval.
+    if (!expected.endsWith("," + JSON.stringify(principal(a)) + "]"))
+      return "refuse";
+    if (
+      (a.kind === "agent" && a.token!.expires <= now) ||
+      binding(current, a) !== expected
+    )
+      return "cancel";
     const op = current.match.operation;
-    const decision = decide(current.match.service, op, a, current.context);
-    if (decision === "D11") return true;
-    return (
-      decision === "D10" &&
-      (a.kind === "direct" ? !!a.session && a.fresh : !!a.token) &&
-      "approval" in op.agent &&
-      confirmation?.binding === expected &&
-      confirmation.account ===
-        (a.kind === "direct" ? a.account : a.token!.account) &&
-      confirmation.assurance === "mfa" &&
-      Number.isSafeInteger(confirmation.confirmedAt) &&
-      confirmation.confirmedAt <= now &&
-      now - confirmation.confirmedAt < op.agent.approval.expiresIn
-    );
+    const decision = decide(op, a, current.context);
+    if (decision === "D11") return "commit";
+    if (decision !== "D10") return "cancel";
+    if (
+      !("approval" in op.agent) ||
+      confirmation?.binding !== expected ||
+      confirmation.account !==
+        (a.kind === "direct" ? a.account : a.token!.account) ||
+      confirmation.assurance !== "mfa" ||
+      !Number.isSafeInteger(confirmation.confirmedAt) ||
+      confirmation.confirmedAt > now
+    )
+      return "refuse";
+    return now - confirmation.confirmedAt < op.agent.approval.expiresIn
+      ? "commit"
+      : "cancel";
   };
 }
 
@@ -96,17 +107,17 @@ export function memoryService<Input, Command>(
   },
   command: (current: Prepared) => Command,
 ): BusinessService<Input, Command> {
-  const accepted = new Set<string>();
+  const accepted = new Set<string>(),
+    cancelled = new Set<string>();
   return {
     prepare,
     async commit(id, guard) {
       const s = snapshot(id);
-      if (
-        s.current.id !== id ||
-        accepted.has(id) ||
-        !guard(s.current, s.actor, s.now, s.confirmation)
-      )
+      if (s.current.id !== id || accepted.has(id) || cancelled.has(id))
         throw Error("Commit refused");
+      const verdict = guard(s.current, s.actor, s.now, s.confirmation);
+      if (verdict === "cancel") cancelled.add(id);
+      if (verdict !== "commit") throw Error("Commit refused");
       accepted.add(id);
       return command(s.current);
     },

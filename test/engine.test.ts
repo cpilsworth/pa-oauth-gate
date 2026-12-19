@@ -14,7 +14,7 @@ import { proof, issue, owner, other } from "../src/fixtures";
 import type { State } from "../src/domain";
 const read = "connect grant ",
   wide = read + "expand allow ",
-  ready = wide + "cancel approve ";
+  ready = wide + "cancel login step mfa approve ";
 const ids = new Set<string>();
 function trace(script: string) {
   let s = initial();
@@ -81,6 +81,14 @@ test("all catalogue transitions have a witness", () => {
       .filter((id) => !ids.has(id)),
   ).toEqual([]);
 });
+test("every rule names a declared owner, and every owner is used", () => {
+  const owners = Object.keys(model.owners);
+  const used = model.machines.flatMap((m) =>
+    m.transitions.map((t): string => t.owner),
+  );
+  expect(used.filter((o) => !owners.includes(o))).toEqual([]);
+  expect(owners.filter((o) => !used.includes(o))).toEqual([]);
+});
 test("two workers can propose, only one revision wins", () => {
   const s = replay(ready),
     a = stamp(s, "commit"),
@@ -101,7 +109,7 @@ test("late issuer completion cannot update a replacement grant", () => {
   ).toEqual([]);
 });
 test("stale operation or wrong channel cannot commit", () => {
-  const s = replay("login step mfa " + ready);
+  const s = replay(ready);
   for (const r of [
     { ...s, policy: 2 },
     { ...s, details: 2 },
@@ -151,6 +159,8 @@ test("determinism, immutability, bounded effects and authority on generated jour
             throw Error("Impure");
           if (next.commits > 1 || next.commits < s.commits)
             throw Error("Commit count");
+          if (next.ids.includes("T02") && (s.H !== "In" || s.mfa <= s.n))
+            throw Error("Approval without fresh MFA");
           if (next.effects.some((e) => e.kind === "commit")) {
             if (
               s.T !== "Approved" ||

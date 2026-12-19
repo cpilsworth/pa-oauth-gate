@@ -31,7 +31,7 @@ export const retail = defineService({
       method: "POST",
       path: "/orders/{orderId}/cancel",
       summary: "Request cancellation",
-      human: "mfa",
+      human: "approval",
       ownership: "required",
       agent: { access: "approval", scopes: ["orders:cancel"], approval },
     },

@@ -35,7 +35,7 @@ For a multi-service installation, call `compile([retail, banking, travel])`. The
 
 | Declaration | Meaning |
 |---|---|
-| human | public, authenticated, mfa or prohibited |
+| human | public, authenticated, mfa, approval or prohibited. approval adds a single-use customer confirmation to fresh MFA. It needs agent.access approval, whose settings apply to both channels |
 | ownership | required compares trusted owner to the verified company account. none removes this check only |
 | agent.access | public, prohibited, allowed, conditional or approval |
 | scopes | All scopes must be present in both the verified token and active grant. Also register them with your issuer |
@@ -45,7 +45,7 @@ For a multi-service installation, call `compile([retail, banking, travel])`. The
 
 Use nonnegative safe integers for money in minor units, with a separate currency check. Public access is restricted to unowned GET operations. The PAP resource still requires a valid session proof on those operations. Templates allow full ASCII segments with letters, digits, hyphens and underscores. Matching is case-sensitive on the canonical path. Reject overlapping method/path patterns and duplicate operation IDs across the installation. Conflicting descriptions for a shared agent scope are invalid.
 
-For direct requests, map an issuer-qualified user to a company account and pass the verified actor and trusted context into `authorise`. The HTTP adapter is the PAP path. The existing order FSM retains its extra direct confirmation step. The service editor compares policy decisions independently of that fixed journey.
+For direct requests, map an issuer-qualified user to a company account and pass the verified actor and trusted context into `authorise`. The HTTP adapter is the PAP path. Retail cancellation declares human approval, so direct callers confirm it too. The service editor compares policy decisions independently of the order journey.
 
 ## Private OpenAPI profile
 
@@ -55,10 +55,13 @@ Only generated public descriptions and approved scope wording belong in discover
 
 ## Prepare, approve and commit
 
+The service owns the T machine in the [catalogue](../src/catalogue.ts). The gateway returns D10 with 202 and stores nothing. The service must propose under a unique ID (T01). It accepts a confirmation only from the same account with fresh MFA for the exact binding (T02). It treats decline, expiry, changed details and withdrawn authority as final (T03, T04). It reruns the decision on submit (T05, T06), commits at most once (T07) and reconciles uncertain results by ID (T08–T11).
+
 1. A trusted service prepares a unique immutable command, resource and policy versions, a digest of all material details, and authoritative facts. Evaluate the operation. D10 requests a separate customer challenge. A 202 decision alone creates no durable approval.
 2. Bind the prepared command and verified principal with `binding`. Persist the result server-side. After a fresh customer MFA challenge, store the matching account, binding and confirmation timestamp in seconds. Never trust a confirmation object from the caller.
 3. Call `service.commit(id, commitGuard(expected))` in trusted code. Under a lock, supply fresh principal, grant status, facts and server time. Only accept the exact command once. A changed amount, resource version, grant version or policy revision requires a new preparation. Atomically persist the decision, approval consumption and command. Reconcile uncertain execution by ID.
-4. The [memory example](../src/services/transaction.ts) illustrates single-process duplicate prevention only. Distributed persistence, transactional outbox delivery and authentication of the approval channel remain deployment work.
+4. The guard returns commit, cancel or refuse. Record cancel durably, as the expiry, changed details or failed decision of T04 and T06. A cancelled approval never commits, even if its details change back. Refuse leaves the approval as it was: it is not confirmed yet or belongs to another principal.
+5. The [memory example](../src/services/transaction.ts) illustrates single-process duplicate prevention and permanent cancellation only. Distributed persistence, transactional outbox delivery and authentication of the approval channel remain deployment work.
 
 ## Verification
 

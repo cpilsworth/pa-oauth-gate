@@ -46,7 +46,7 @@ var operation = z.strictObject({
     /^\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\})(?:\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\}))*$/
   ),
   summary: z.string().trim().min(1).max(200),
-  human: z.enum(["public", "authenticated", "mfa", "prohibited"]),
+  human: z.enum(["public", "authenticated", "mfa", "approval", "prohibited"]),
   ownership: z.enum(["required", "none"]),
   agent
 });
@@ -65,11 +65,18 @@ var jsonSchema = () => z.toJSONSchema(schema, { target: "draft-2020-12" });
 function required(op) {
   return "scopes" in op.agent ? op.agent.scopes : [];
 }
+function prohibited(op, a) {
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  return op.human === "prohibited" || mode === "prohibited";
+}
 function authorise(op, a, c) {
-  const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
-  if (op.human === "prohibited" || mode === "prohibited") return "D02";
-  if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
-    return "D03";
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  if (prohibited(op, a)) return "D02";
+  if (a.kind === "agent" && a.token) {
+    if (a.proof.client !== a.token.client) return "D03";
+    if (c.validToken === "unknown") return "D01";
+    if (!c.validToken) return "D03";
+  }
   if (mode === "public") return "D04";
   if (a.kind === "guest") return "D05";
   if (a.kind === "agent" && !a.token) return "D06";
@@ -77,8 +84,11 @@ function authorise(op, a, c) {
   if (!user) return "D07";
   if (op.ownership === "required" && !c.owner) return "D01";
   if (op.ownership === "required" && user !== c.owner) return "D07";
-  if (a.kind === "direct")
-    return op.human === "mfa" && !a.fresh ? "D09" : "D11";
+  if (a.kind === "direct") {
+    if ((op.human === "mfa" || op.human === "approval") && !a.fresh)
+      return "D09";
+    return op.human === "approval" ? "D10" : "D11";
+  }
   const p = op.agent;
   if (!("scopes" in p) || !p.scopes.every(
     (x) => a.token?.scopes.some((y) => y === x) && c.scopes.includes(x)
@@ -133,7 +143,7 @@ function compile(inputs) {
         throw Error("Ambiguous route");
       if ([op.agent.access, op.human].includes("public") && (op.method !== "GET" || op.ownership !== "none"))
         throw Error("Public operations must be unowned reads");
-      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public")
+      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public" || op.human === "approval" && op.agent.access !== "approval")
         throw Error("Delegation exceeds human access");
       const needs = required(op);
       if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
@@ -263,7 +273,7 @@ var retail = defineService({
       method: "POST",
       path: "/orders/{orderId}/cancel",
       summary: "Request cancellation",
-      human: "mfa",
+      human: "approval",
       ownership: "required",
       agent: { access: "approval", scopes: ["orders:cancel"], approval: approval2 }
     },
@@ -350,17 +360,25 @@ var policy = Object.freeze(
     ["unknown", null]
   ])
 );
-function decide(service, entry, a, ctx, approved = false) {
+function decide(entry, a, ctx, approved = false) {
   const decision = authorise(entry, a, ctx);
-  if (service === "retail" && entry.id === "cancel" && (decision === "D10" || decision === "D11"))
-    return approved ? "D11" : "D10";
-  return decision;
+  return decision === "D10" && approved ? "D11" : decision;
 }
 
 // src/services/transaction.ts
+function principal(a) {
+  if (a.kind === "direct") return ["direct", a.account, a.session];
+  if (!a.token) throw Error("Missing authority");
+  return [
+    "agent",
+    a.token.account,
+    a.proof.client,
+    a.token.grant,
+    a.token.version
+  ];
+}
 function binding(p, a) {
   const { operation: operation2, params, service, version } = p.match;
-  if (a.kind === "agent" && !a.token) throw Error("Missing authority");
   return JSON.stringify([
     service,
     version,
@@ -370,34 +388,37 @@ function binding(p, a) {
     p.resourceVersion,
     p.policyVersion,
     p.detailsDigest,
-    a.kind === "direct" ? ["direct", a.account, a.session] : [
-      "agent",
-      a.token.account,
-      a.proof.client,
-      a.token.grant,
-      a.token.version
-    ]
+    principal(a)
   ]);
 }
 function commitGuard(expected) {
   return (current, a, now, confirmation) => {
-    if (!Number.isSafeInteger(now) || current.match.operation.method === "GET" || a.kind === "agent" && (!a.token || a.token.expires <= now))
-      return false;
-    if (binding(current, a) !== expected) return false;
+    if (!Number.isSafeInteger(now) || current.match.operation.method === "GET" || a.kind === "agent" && !a.token || a.kind === "direct" && !a.session)
+      return "refuse";
+    if (!expected.endsWith("," + JSON.stringify(principal(a)) + "]"))
+      return "refuse";
+    if (a.kind === "agent" && a.token.expires <= now || binding(current, a) !== expected)
+      return "cancel";
     const op = current.match.operation;
-    const decision = decide(current.match.service, op, a, current.context);
-    if (decision === "D11") return true;
-    return decision === "D10" && (a.kind === "direct" ? !!a.session && a.fresh : !!a.token) && "approval" in op.agent && confirmation?.binding === expected && confirmation.account === (a.kind === "direct" ? a.account : a.token.account) && confirmation.assurance === "mfa" && Number.isSafeInteger(confirmation.confirmedAt) && confirmation.confirmedAt <= now && now - confirmation.confirmedAt < op.agent.approval.expiresIn;
+    const decision = decide(op, a, current.context);
+    if (decision === "D11") return "commit";
+    if (decision !== "D10") return "cancel";
+    if (!("approval" in op.agent) || confirmation?.binding !== expected || confirmation.account !== (a.kind === "direct" ? a.account : a.token.account) || confirmation.assurance !== "mfa" || !Number.isSafeInteger(confirmation.confirmedAt) || confirmation.confirmedAt > now)
+      return "refuse";
+    return now - confirmation.confirmedAt < op.agent.approval.expiresIn ? "commit" : "cancel";
   };
 }
 function memoryService(prepare, snapshot, command) {
-  const accepted = /* @__PURE__ */ new Set();
+  const accepted = /* @__PURE__ */ new Set(), cancelled = /* @__PURE__ */ new Set();
   return {
     prepare,
     async commit(id, guard) {
       const s = snapshot(id);
-      if (s.current.id !== id || accepted.has(id) || !guard(s.current, s.actor, s.now, s.confirmation))
+      if (s.current.id !== id || accepted.has(id) || cancelled.has(id))
         throw Error("Commit refused");
+      const verdict = guard(s.current, s.actor, s.now, s.confirmation);
+      if (verdict === "cancel") cancelled.add(id);
+      if (verdict !== "commit") throw Error("Commit refused");
       accepted.add(id);
       return command(s.current);
     }
@@ -524,6 +545,7 @@ export {
   memoryService,
   operation,
   privateDocument,
+  prohibited,
   required,
   retail,
   schema,
