@@ -1,0 +1,7 @@
+node_modules/
+coverage/
+.env
+.env.*
+.dev.vars*
+.wrangler/
+.DS_Store
