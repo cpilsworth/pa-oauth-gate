@@ -1,12 +1,13 @@
-// Reference public ingress. Neither service binding is a public fallback origin.
+import { normalizePath } from "./browser/path.js";
+import { agentHeaders } from "./channel";
 interface Service {
   fetch(request: Request): Promise<Response>;
 }
-export interface Bindings {
+export interface Handlers {
   SITE_ORIGIN: string;
   CONTENT_ROOT: string;
-  SITE_GATE: Service;
-  PAP_GATE: Service;
+  pages: Service;
+  api: Service;
 }
 const discovery = new Set([
   "/.well-known/poppy.json",
@@ -29,11 +30,13 @@ function stripUntrusted(headers: Headers) {
 }
 export async function route(
   request: Request,
-  env: Bindings,
+  env: Handlers,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.protocol !== "https:" || url.origin !== env.SITE_ORIGIN)
     return reject(421);
+  const canonical = normalizePath(url.pathname);
+  if (!canonical.ok || canonical.path !== url.pathname) return reject(400);
   const root = env.CONTENT_ROOT;
   if (!/^\/(?:[a-z0-9_-]+\/)*$/.test(root) || /^\/(api|poppy)\//.test(root))
     return reject(503);
@@ -49,7 +52,7 @@ export async function route(
     // Public documentation is independent of browser credentials and query strings.
     url.search = "";
     try {
-      return await env.PAP_GATE.fetch(
+      return await env.api.fetch(
         new Request(url, { method: request.method, redirect: "manual" }),
       );
     } catch {
@@ -59,12 +62,7 @@ export async function route(
   if (site) {
     // Website access is governed by the OIDC gate. Do not copy bearer credentials
     // to EDS or interpret an agent request as a browser login.
-    if (
-      headers.has("authorization") ||
-      headers.has("dpop") ||
-      (headers.has("poppy-session") && headers.has("cookie"))
-    )
-      return reject(400);
+    if (agentHeaders(headers)) return reject(400);
     // A visible landing redirect keeps callbacks, canonical page URLs and policy paths intact.
     if (
       root !== "/" &&
@@ -77,11 +75,12 @@ export async function route(
         headers: { Location: url.href, "Cache-Control": "no-store" },
       });
     }
-    for (const key of [...headers.keys()])
-      if (/^(poppy-|signature$|signature-input$|signature-agent$)/i.test(key))
-        headers.delete(key);
-  } else if (headers.has("cookie")) return reject(400);
-  const service = site ? env.SITE_GATE : env.PAP_GATE;
+  } else if (
+    headers.has("cookie") &&
+    (agentHeaders(headers) || url.pathname.startsWith("/poppy/"))
+  )
+    return reject(400);
+  const service = site ? env.pages : env.api;
   try {
     // Keep the public target, verb and query intact, including on signed requests.
     const result = await service.fetch(

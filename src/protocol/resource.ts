@@ -16,12 +16,13 @@ import {
 import type { Actor, Token, Proof, UserId, Scope } from "../domain";
 import {
   compile,
-  authorise,
   required,
   type Match,
   type Registry,
   type Facts,
 } from "../services/registry";
+import { decide } from "../policy";
+import { channel } from "../channel";
 import { retail } from "../services/examples";
 export interface Config {
   origin: string;
@@ -29,6 +30,9 @@ export interface Config {
   name: string;
   client: string;
   registry?: Registry;
+  browser?: (
+    req: Request,
+  ) => Promise<Extract<Actor, { kind: "direct" }> | null>;
   publication?: Publication;
   resolve?: (
     match: Match,
@@ -208,10 +212,23 @@ export function gateway(c: Config) {
       }
     }
     const match = registry.match(req.method, url.pathname);
-    if (!match || match.operation.agent.access === "prohibited")
-      return json({ error: "not_found" }, 404);
+    if (!match) return json({ error: "not_found" }, 404);
     const op = match.operation,
       challenge = required(op).join(" ");
+    const mode = channel(req, c.origin);
+    if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
+    if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
+    if (mode === "browser" && c.browser) {
+      if (op.human === "prohibited") return json({ error: "not_found" }, 404);
+      try {
+        const actor = (await c.browser(req)) ?? { kind: "guest" as const };
+        return await resolveDecision(actor, [], true);
+      } catch {
+        return json({ error: "unavailable" }, 503);
+      }
+    }
+    if (op.agent.access === "prohibited")
+      return json({ error: "not_found" }, 404);
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -242,22 +259,36 @@ export function gateway(c: Config) {
       });
       if (accepted !== "ok") return json({ error: accepted }, 400);
       const actor: Actor = { kind: "agent", proof: evidence.proof, token };
+      return await resolveDecision(actor, allowed ?? [], allowed !== null);
+    } catch {
+      return json({ error: "unavailable" }, 503);
+    }
+    async function resolveDecision(
+      actor: Actor,
+      scopes: readonly string[],
+      validToken: boolean,
+    ) {
+      const account =
+        actor.kind === "direct"
+          ? actor.account
+          : actor.kind === "agent" && validToken
+            ? actor.token?.account
+            : undefined;
       let details: { owner?: UserId; facts?: Facts } = {};
-      if (token && allowed && op.agent.access !== "public") {
-        if (c.resolve) {
-          const found = await c.resolve(match, token.account);
-          if (!found) return json({ error: "not_found" }, 404);
-          details = found;
-        } else if (
-          op.ownership === "required" ||
-          op.agent.access === "conditional"
-        )
-          return json({ error: "unavailable" }, 503);
+      if (
+        account &&
+        (op.ownership === "required" ||
+          (actor.kind === "agent" && op.agent.access === "conditional"))
+      ) {
+        if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
+        const found = await c.resolve(match!, account);
+        if (!found) return json({ error: "not_found" }, 404);
+        details = found;
       }
-      const rule = authorise(op, actor, {
+      const rule = decide(match!.service, op, actor, {
         ...details,
-        validToken: allowed !== null,
-        scopes: allowed ?? [],
+        validToken,
+        scopes,
       });
       switch (rule) {
         case "D01":
@@ -271,6 +302,10 @@ export function gateway(c: Config) {
             401,
             'Bearer error="invalid_token"',
           );
+        case "D05":
+          return json({ rule, error: "login_required" }, 401);
+        case "D09":
+          return json({ rule, error: "mfa_required" }, 403);
         case "D06":
           return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
         case "D08":
@@ -284,8 +319,6 @@ export function gateway(c: Config) {
         default:
           return json({ rule, error: "forbidden" }, 403);
       }
-    } catch {
-      return json({ error: "unavailable" }, 503);
     }
   };
 }

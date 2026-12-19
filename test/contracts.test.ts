@@ -209,3 +209,41 @@ test("single-process service accepts a prepared ID at most once", async () => {
   ]);
   expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
 });
+
+test("direct cancellation needs matching confirmation and the same live MFA session", () => {
+  const match = registry.match("POST", "/orders/123/cancel")!;
+  const p: Prepared = {
+    id: "one",
+    resourceVersion: "v1",
+    policyVersion: "p1",
+    detailsDigest: "a",
+    match,
+    context: { owner, validToken: false, scopes: [] },
+  };
+  const actor = { ...human, session: "session-1" };
+  const expected = binding(p, actor);
+  const guard = commitGuard(expected);
+  const confirmation = {
+    binding: expected,
+    account: owner,
+    assurance: "mfa" as const,
+    confirmedAt: 1000,
+  };
+  expect(guard(p, actor, 1100)).toBe(false);
+  expect(guard(p, actor, 1100, confirmation)).toBe(true);
+  expect(guard(p, { ...actor, session: "new-login" }, 1100, confirmation)).toBe(
+    false,
+  );
+  expect(guard(p, { ...actor, fresh: false }, 1100, confirmation)).toBe(false);
+  expect(guard(p, actor, 1300, confirmation)).toBe(false);
+});
+test("contracts cannot grant public or prohibited human rights to an agent", () => {
+  const service = examples.find((s) => s.id === "retail")!;
+  for (const human of ["authenticated", "prohibited"]) {
+    expect(() =>
+      compile([
+        { ...service, operations: [{ ...service.operations[0], human }] },
+      ]),
+    ).toThrow("Delegation exceeds human access");
+  }
+});

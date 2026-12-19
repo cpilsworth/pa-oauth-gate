@@ -1,5 +1,5 @@
 {
-  "name": "pa-eds-ingress",
+  "name": "pa-oauth-gate",
   "main": "worker.ts",
   "compatibility_date": "2026-12-19",
   "workers_dev": false,
@@ -8,16 +8,6 @@
     {
       "pattern": "www.shop.example/*",
       "zone_name": "shop.example"
-    }
-  ],
-  "services": [
-    {
-      "binding": "SITE_GATE",
-      "service": "oidc-worker-gate"
-    },
-    {
-      "binding": "PAP_GATE",
-      "service": "pa-oauth-gate"
     }
   ],
   "observability": {
@@ -30,5 +20,30 @@
       "enabled": true,
       "head_sampling_rate": 0.01
     }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GATE_STATE",
+        "class_name": "GateState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "GateState"
+      ]
+    }
+  ],
+  "vars": {
+    "CLIENT_ID": "demo-browser",
+    "ORIGIN_HOSTNAME": "main--site--org.aem.live",
+    "AGENT_CLIENT": "https://agent.example/client.json",
+    "AGENT_JWKS": "{\"keys\":[]}",
+    "ISSUER_JWKS": "{\"keys\":[]}",
+    "POLICY_SOURCE": "worker",
+    "ACCESS_POLICY": "{\"default_tier\": \"protected\", \"rules\": [{\"path\": \"/\", \"tier\": \"public\"}, {\"path\": \"/travel/\", \"tier\": \"public\"}, {\"path\": \"/styles/**\", \"tier\": \"public\"}, {\"path\": \"/scripts/**\", \"tier\": \"public\"}, {\"path\": \"/help/**\", \"tier\": \"public\"}, {\"path\": \"/travel/help/**\", \"tier\": \"public\"}]}"
   }
 }

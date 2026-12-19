@@ -442,9 +442,357 @@ test("signed task discovery is tokenless, uncached, replay protected and isolate
       await route(await request("/api/orders/O42", await issue()), {
         SITE_ORIGIN: origin,
         CONTENT_ROOT: "/",
-        PAP_GATE: { fetch: handle },
-        SITE_GATE: { fetch: async () => new Response(null, { status: 404 }) },
+        api: { fetch: handle },
+        pages: { fetch: async () => new Response(null, { status: 404 }) },
       })
     ).status,
   ).toBe(200);
+});
+
+import { vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { GateState, type Namespace } from "../src/state";
+import { unified } from "../src/unified";
+import { mintSessionCookie } from "../src/browser/session.js";
+import { loadConfig } from "../src/browser/config.js";
+import { channel } from "../src/channel";
+function fixtureState(): Namespace {
+  const db = new DatabaseSync(":memory:");
+  const state = new GateState({
+    storage: {
+      sql: { exec: (q, ...args) => db.prepare(q).all(...args) },
+      transactionSync: (fn) => fn(),
+    },
+  });
+  return {
+    idFromName: (name) => name,
+    get: () => ({ fetch: (url, init) => state.fetch(new Request(url, init)) }),
+  };
+}
+async function setupUnified() {
+  const { config } = sandbox();
+  const read = (name: string) =>
+    JSON.parse(readFileSync("examples/eds/" + name + ".json", "utf8"));
+  const profile = { ...read("business-profile"), site: origin };
+  const publication = await publish(
+    profile,
+    read("agent-content"),
+    compile(examples),
+  );
+  const env = {
+    CLIENT_ID: "web",
+    SESSION_HMAC_KEY: "s".repeat(48),
+    OIDC_CLIENT_SECRET: "test",
+    ORIGIN_HOSTNAME: "eds.example",
+    GATE_STATE: fixtureState(),
+  };
+  const handle = unified(publication, env, {
+    ...config,
+    resolve: async () => ({ owner }),
+  });
+  const cookie = async (sub = String(owner), age?: number) => {
+    const cfg = loadConfig({
+      ...env,
+      OIDC_ISSUER: issuer,
+      PROFILE_NAME: profile.name,
+      REDIRECT_URI: origin + "/.auth/callback",
+      FORWARDED_HOST: new URL(origin).host,
+    });
+    return (
+      await mintSessionCookie(
+        {
+          sub,
+          ...(age === undefined
+            ? {}
+            : { amr: ["mfa"], auth_time: now() - age }),
+        },
+        cfg,
+        null,
+      )
+    ).split(";")[0]!;
+  };
+  return { handle, cookie, env, publication };
+}
+test("all credential combinations select one verifier or fail closed", () => {
+  const names = [
+    "cookie",
+    "authorization",
+    "Poppy-Session",
+    "Poppy-Version",
+    "DPoP",
+    "Signature",
+  ];
+  for (let i = 0; i < 64; i++) {
+    const headers = Object.fromEntries(
+      names.flatMap((k, j) => (i & (1 << j) ? [[k, "value"]] : [])),
+    );
+    expect(channel(new Request(origin, { headers }), origin)).toBe(
+      i < 2 ? "browser" : i % 2 ? "reject" : "agent",
+    );
+  }
+});
+test("the same HTTP operation follows the order decision FSM for guests, owners, other users and agents", async () => {
+  const { handle, cookie } = await setupUnified();
+  const read = "/api" + order,
+    write = "/api" + cancel;
+  const browser = (path: string, cookie?: string, site = origin) =>
+    new Request(origin + path, {
+      method: path === write ? "POST" : "GET",
+      headers: { origin: site, ...(cookie ? { cookie } : {}) },
+    });
+  const direct = await cookie(),
+    fresh = await cookie(owner, 0);
+  for (const [req, rule, status] of [
+    [browser(read), "D05", 401],
+    [browser(read, direct), "D11", 200],
+    [browser(read, await cookie("C2")), "D07", 403],
+    [browser(read, direct + "x"), "D05", 401],
+    [browser(write, direct), "D09", 403],
+    [browser(write, await cookie(owner, 301)), "D09", 403],
+    [browser(write, fresh), "D10", 202],
+    [browser("/api/account/security", fresh), "D11", 200],
+    [await request(read), "D06", 401],
+    [await request(read, await issue()), "D11", 200],
+    [await request(write, await issue()), "D08", 403],
+    [await request(write, await issue({ scope: "orders:cancel" })), "D10", 202],
+    [await request(read, await issue({ grant_version: 7 })), "D03", 401],
+    [
+      await request(read, await issue({ sub: "C2" }), { sid: "other" }),
+      "D07",
+      403,
+    ],
+    [browser("/api/products"), "D04", 200],
+  ] as const) {
+    const res = await handle(req);
+    expect([res.status, (await res.json()).rule]).toEqual([status, rule]);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  }
+  expect(
+    (await handle(browser(write, fresh, "https://other.example"))).status,
+  ).toBe(403);
+  expect(
+    (
+      await handle(
+        new Request(origin + write, {
+          method: "POST",
+          headers: { cookie: fresh },
+        }),
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (await handle(await request("/api/account/security", await issue())))
+      .status,
+  ).toBe(404);
+  expect(
+    (
+      await handle(
+        new Request(origin + read, {
+          headers: { cookie: direct, "poppy-session": "bad" },
+        }),
+      )
+    ).status,
+  ).toBe(400);
+  expect((await handle(new Request(origin + "/%61pi/orders/O42"))).status).toBe(
+    400,
+  );
+});
+test("replay and account pinning survive a fresh handler and a state failure cannot grant access", async () => {
+  const { env, publication, handle, cookie } = await setupUnified();
+  const req = await request("/api" + order, await issue());
+  const other = unified(publication, env, sandbox().config);
+  expect(
+    (await Promise.all([handle(req.clone()), other(req)]))
+      .map((r) => r.status)
+      .sort(),
+  ).toEqual([200, 400]);
+  const switched = await request("/api" + order, await issue({ sub: "C2" }));
+  expect((await other(switched)).status).toBe(400);
+  expect(
+    (await handle(await request("/api" + order, await issue()))).status,
+  ).toBe(400);
+  env.GATE_STATE.get = () => {
+    throw Error("outage");
+  };
+  expect(
+    (
+      await handle(
+        new Request(origin + "/api" + order, {
+          headers: { cookie: await cookie() },
+        }),
+      )
+    ).status,
+  ).toBe(503);
+});
+test("OIDC login, EDS forwarding, shared API session, replay protection and logout", async () => {
+  const { handle } = await setupUnified();
+  let nonce = "",
+    challenge = "";
+  vi.stubGlobal(
+    "fetch",
+    async (input: Request | string, init: RequestInit = {}) => {
+      if (input instanceof Request)
+        return Response.json({
+          url: input.url,
+          who: input.headers.get("x-auth-subject"),
+          cookie: input.headers.get("cookie"),
+        });
+      if (input === issuer + "/.well-known/openid-configuration")
+        return Response.json(as);
+      if (input === as.jwks_uri) return Response.json(issuerKeys);
+      if (input === as.token_endpoint) {
+        const body = new URLSearchParams(String(init.body));
+        expect(await digest(body.get("code_verifier")!)).toBe(challenge);
+        const id_token = await new SignJWT({
+          nonce,
+          amr: ["mfa"],
+          auth_time: now(),
+        })
+          .setProtectedHeader({ alg: "RS256", kid: "issuer" })
+          .setSubject(owner)
+          .setIssuedAt()
+          .setExpirationTime("5m")
+          .setIssuer(issuer)
+          .setAudience("web")
+          .sign(server.privateKey);
+        return Response.json({ id_token });
+      }
+      throw Error("Unexpected fetch");
+    },
+  );
+  try {
+    const login = await handle(new Request(origin + "/members"));
+    expect(login.status).toBe(302);
+    const auth = new URL(login.headers.get("location")!).searchParams;
+    nonce = auth.get("nonce")!;
+    challenge = auth.get("code_challenge")!;
+    const callback = new Request(
+      origin + "/.auth/callback?code=once&state=" + auth.get("state"),
+      { headers: { cookie: login.headers.get("set-cookie")!.split(";")[0]! } },
+    );
+    const signed = await handle(callback);
+    expect(signed.status).toBe(302);
+    expect((await handle(callback)).status).toBe(400);
+    const cookie = signed.headers.get("set-cookie")!.split(";")[0]!;
+    const api = new Request(origin + "/api" + order, { headers: { cookie } });
+    expect((await handle(api)).status).toBe(200);
+    const page = await handle(
+      new Request(origin + "/members", {
+        headers: { cookie, "x-auth-subject": "spoof" },
+      }),
+    );
+    expect(await page.json()).toEqual({
+      url: "https://eds.example/members",
+      who: owner,
+      cookie: null,
+    });
+    expect(
+      (
+        await handle(
+          new Request(origin + "/.auth/logout", {
+            method: "POST",
+            headers: { origin, cookie },
+          }),
+        )
+      ).status,
+    ).toBe(302);
+    expect((await handle(api)).status).toBe(401);
+    expect(
+      (await handle(await request("/api" + order, await issue()))).status,
+    ).toBe(200);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+import { advance, initial } from "../src/engine";
+import { actions } from "../src/events";
+test("HTTP traces agree with the executable FSM before confirmation", async () => {
+  const { handle, cookie } = await setupUnified();
+  let state = initial(),
+    session = "",
+    token: string | undefined;
+  const trace: string[] = [];
+  for (const event of actions(
+    "guest login guest secure step mfa secure direct out guest read connect grant read cancel expand allow cancel",
+  )) {
+    state = advance(state, event);
+    if (event === "login") session = await cookie();
+    if (event === "mfa") session = await cookie(owner, 0);
+    if (event === "out") session = "";
+    if (event === "grant") token = await issue();
+    if (event === "allow")
+      token = await issue({ scope: "orders:read orders:cancel" });
+    const expected = state.ids.find((id) => id.startsWith("D"));
+    if (!expected) continue;
+    const req =
+      event === "read" || event === "cancel"
+        ? await request("/api" + (event === "read" ? order : cancel), token)
+        : new Request(
+            origin +
+              "/api" +
+              (event === "secure"
+                ? "/account/security"
+                : event === "direct"
+                  ? cancel
+                  : order),
+            {
+              method: event === "direct" ? "POST" : "GET",
+              headers: { origin, ...(session ? { cookie: session } : {}) },
+            },
+          );
+    const res = await handle(req);
+    expect((await res.json()).rule, event).toBe(expected);
+    trace.push(expected);
+  }
+  expect(trace).toEqual([
+    "D05",
+    "D11",
+    "D09",
+    "D11",
+    "D10",
+    "D05",
+    "D06",
+    "D11",
+    "D08",
+    "D10",
+  ]);
+});
+
+import { buildSignedPolicyEnvelope } from "../src/browser/policy-publisher.js";
+test("signed DA page access cannot make business operations public", async () => {
+  const { env, publication } = await setupUnified();
+  const key = "p".repeat(40);
+  const { envelope } = await buildSignedPolicyEnvelope(
+    [
+      { path: "/members", tier: "public" },
+      { path: "/api/**", tier: "public" },
+    ],
+    { siteId: "org/site", policyHmacKey: key },
+  );
+  const settings = {
+    ...env,
+    POLICY_SOURCE: "required",
+    POLICY_HMAC_KEY: key,
+    POLICY_SITE_ID: "org/site",
+    OIDC_CACHE: { get: async () => JSON.stringify(envelope) },
+  };
+  const handle = unified(publication, settings, sandbox().config);
+  vi.stubGlobal("fetch", async () => new Response("eds"));
+  try {
+    expect(await (await handle(new Request(origin + "/members"))).text()).toBe(
+      "eds",
+    );
+    expect((await handle(new Request(origin + "/api" + order))).status).toBe(
+      401,
+    );
+    const bad = unified(
+      publication,
+      { ...settings, POLICY_SITE_ID: "other/site" },
+      sandbox().config,
+    );
+    expect((await bad(new Request(origin + "/members"))).status).toBe(503);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

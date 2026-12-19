@@ -1,5 +1,6 @@
 import type { Actor, UserId } from "../domain";
-import { authorise, type Match, type Context } from "./registry";
+import { decide } from "../policy";
+import { type Match, type Context } from "./registry";
 export interface Prepared {
   readonly id: string;
   readonly resourceVersion: string;
@@ -22,7 +23,7 @@ export function binding(p: Prepared, a: Principal) {
     p.policyVersion,
     p.detailsDigest,
     a.kind === "direct"
-      ? ["direct", a.account]
+      ? ["direct", a.account, a.session]
       : [
           "agent",
           a.token!.account,
@@ -66,15 +67,15 @@ export function commitGuard(expected: string) {
       return false;
     if (binding(current, a) !== expected) return false;
     const op = current.match.operation;
-    const decision = authorise(op, a, current.context);
+    const decision = decide(current.match.service, op, a, current.context);
     if (decision === "D11") return true;
     return (
       decision === "D10" &&
-      a.kind === "agent" &&
-      !!a.token &&
+      (a.kind === "direct" ? !!a.session && a.fresh : !!a.token) &&
       "approval" in op.agent &&
       confirmation?.binding === expected &&
-      confirmation.account === a.token.account &&
+      confirmation.account ===
+        (a.kind === "direct" ? a.account : a.token!.account) &&
       confirmation.assurance === "mfa" &&
       Number.isSafeInteger(confirmation.confirmedAt) &&
       confirmation.confirmedAt <= now &&

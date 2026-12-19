@@ -67,7 +67,7 @@ function required(op) {
 }
 function authorise(op, a, c) {
   const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
-  if (mode === "prohibited") return "D02";
+  if (op.human === "prohibited" || mode === "prohibited") return "D02";
   if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
     return "D03";
   if (mode === "public") return "D04";
@@ -133,6 +133,8 @@ function compile(inputs) {
         throw Error("Ambiguous route");
       if ([op.agent.access, op.human].includes("public") && (op.method !== "GET" || op.ownership !== "none"))
         throw Error("Public operations must be unowned reads");
+      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public")
+        throw Error("Delegation exceeds human access");
       const needs = required(op);
       if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
       for (const key of needs) {
@@ -340,6 +342,21 @@ var travel = defineService({
 });
 var examples = [retail, banking, travel];
 
+// src/policy.ts
+var operations = new Map(retail.operations.map((op) => [op.id, op]));
+var policy = Object.freeze(
+  Object.fromEntries([
+    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
+    ["unknown", null]
+  ])
+);
+function decide(service, entry, a, ctx, approved = false) {
+  const decision = authorise(entry, a, ctx);
+  if (service === "retail" && entry.id === "cancel" && (decision === "D10" || decision === "D11"))
+    return approved ? "D11" : "D10";
+  return decision;
+}
+
 // src/services/transaction.ts
 function binding(p, a) {
   const { operation: operation2, params, service, version } = p.match;
@@ -353,7 +370,7 @@ function binding(p, a) {
     p.resourceVersion,
     p.policyVersion,
     p.detailsDigest,
-    a.kind === "direct" ? ["direct", a.account] : [
+    a.kind === "direct" ? ["direct", a.account, a.session] : [
       "agent",
       a.token.account,
       a.proof.client,
@@ -368,9 +385,9 @@ function commitGuard(expected) {
       return false;
     if (binding(current, a) !== expected) return false;
     const op = current.match.operation;
-    const decision = authorise(op, a, current.context);
+    const decision = decide(current.match.service, op, a, current.context);
     if (decision === "D11") return true;
-    return decision === "D10" && a.kind === "agent" && !!a.token && "approval" in op.agent && confirmation?.binding === expected && confirmation.account === a.token.account && confirmation.assurance === "mfa" && Number.isSafeInteger(confirmation.confirmedAt) && confirmation.confirmedAt <= now && now - confirmation.confirmedAt < op.agent.approval.expiresIn;
+    return decision === "D10" && (a.kind === "direct" ? !!a.session && a.fresh : !!a.token) && "approval" in op.agent && confirmation?.binding === expected && confirmation.account === (a.kind === "direct" ? a.account : a.token.account) && confirmation.assurance === "mfa" && Number.isSafeInteger(confirmation.confirmedAt) && confirmation.confirmedAt <= now && now - confirmation.confirmedAt < op.agent.approval.expiresIn;
   };
 }
 function memoryService(prepare, snapshot, command) {
@@ -410,7 +427,7 @@ var doc = z2.object({
 });
 function fromOpenAPI(input) {
   const d = doc.parse(input);
-  const operations = [];
+  const operations2 = [];
   for (const [path, entry] of Object.entries(d.paths)) {
     for (const [method, value] of Object.entries(entry)) {
       if (method === "parameters") continue;
@@ -442,14 +459,14 @@ function fromOpenAPI(input) {
         ownership: ext.ownership,
         agent: { ...ext.agent, ...scopes ? { scopes } : {} }
       });
-      operations.push(op);
+      operations2.push(op);
     }
   }
   const service = {
     id: d["x-service-id"],
     version: d.info.version,
     scopes: d.components.securitySchemes.oauth.flows.authorizationCode.scopes,
-    operations
+    operations: operations2
   };
   return compile([service]).services[0];
 }

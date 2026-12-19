@@ -19,7 +19,7 @@ export function required(op: Operation) {
 export function authorise(op: Operation, a: Actor, c: Context): RuleFor<"D"> {
   const agent = a.kind === "agent",
     mode = agent ? op.agent.access : op.human;
-  if (mode === "prohibited") return "D02";
+  if (op.human === "prohibited" || mode === "prohibited") return "D02";
   if (
     a.kind === "agent" &&
     a.token &&
@@ -114,6 +114,11 @@ export function compile(inputs: readonly unknown[]) {
         (op.method !== "GET" || op.ownership !== "none")
       )
         throw Error("Public operations must be unowned reads");
+      if (
+        (op.human === "prohibited" && op.agent.access !== "prohibited") ||
+        (op.agent.access === "public" && op.human !== "public")
+      )
+        throw Error("Delegation exceeds human access");
       const needs = required(op);
       if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
       for (const key of needs) {
@@ -166,14 +171,12 @@ export function compile(inputs: readonly unknown[]) {
       (paths[op.path] ??= {})[op.method.toLowerCase()] = {
         operationId: op.id,
         summary: op.summary,
-        parameters: parts
-          .filter(variable)
-          .map((x) => ({
-            name: x.slice(1, -1),
-            in: "path",
-            required: true,
-            schema: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" },
-          })),
+        parameters: parts.filter(variable).map((x) => ({
+          name: x.slice(1, -1),
+          in: "path",
+          required: true,
+          schema: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" },
+        })),
         security: needs.length ? [{ oauth: needs }] : [],
         responses,
       };

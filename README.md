@@ -2,6 +2,12 @@
 
 This project models how a company can serve customers directly through OpenID Connect and delegate scoped access to personal agents through OAuth and the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec). [View the five state machines](docs/diagrams.md) or download the [standalone simulator](dist/Delegated-Access-TS.html).
 
+## Unified browser and personal agent Worker
+
+The [single Worker](examples/cloudflare/worker.ts) combines OIDC login, EDS delivery and signed agent requests. Browser sessions and delegated grants use the same business routes and [decision rules](src/policy.ts) as the order model. The [integration tests](test/protocol.test.ts) compare HTTP outcomes against the executable FSM.
+
+See the [configuration and verification guide](docs/cloudflare-eds.md). This reference implementation returns policy decisions. Business writes and live grant management require trusted service adapters.
+
 ## Poppy task and skill publishing with AEM Edge Delivery Services
 
 **Cloudflare BYO CDN** · [Route website authentication, Poppy discovery and agent API requests through one public Worker](docs/cloudflare-eds.md).
@@ -71,7 +77,7 @@ Use advance for fresh synthetic events. Retain the original stamp across asynchr
 
 ## Boundaries
 
-The offline simulator fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Protocol verification runs separately in the Phase 4 sandbox. The application still needs durable storage and real provider configuration. Never use the fixture as an authentication service.
+The offline simulator fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Protocol verification runs separately in the Phase 4 sandbox. The Worker uses durable session state. Business transactions still require durable storage and real provider configuration. Never use the fixture as an authentication service.
 
 Generated tests sample event sequences and serialised races. They do not prove distributed atomicity or protocol conformance. Transition coverage reports which rules ran, independently of source-line coverage. No live account or order is involved.
 

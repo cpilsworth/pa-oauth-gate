@@ -1,6 +1,7 @@
 import type { Actor, Operation, Scope, UserId, RuleFor } from "./domain";
 import { retail } from "./services/examples";
-import { authorise, required } from "./services/registry";
+import type { Operation as Contract } from "./services/contract";
+import { authorise, required, type Context } from "./services/registry";
 const operations = new Map(retail.operations.map((op) => [op.id, op]));
 export const policy = Object.freeze(
   Object.fromEntries([
@@ -23,8 +24,21 @@ export function evaluate(
   if (!available) return "D01";
   const entry = operations.get(op);
   if (!entry) return "D02";
+  return decide("retail", entry, a, ctx, ctx.approved);
+}
+export function decide(
+  service: string,
+  entry: Contract,
+  a: Actor,
+  ctx: Context,
+  approved = false,
+): RuleFor<"D"> {
   const decision = authorise(entry, a, ctx);
-  if (op === "cancel" && (decision === "D10" || decision === "D11"))
-    return ctx.approved ? "D11" : "D10";
+  if (
+    service === "retail" &&
+    entry.id === "cancel" &&
+    (decision === "D10" || decision === "D11")
+  )
+    return approved ? "D11" : "D10";
   return decision;
 }

@@ -221,7 +221,7 @@ function required(op) {
 }
 function authorise(op, a, c) {
   const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
-  if (mode === "prohibited") return "D02";
+  if (op.human === "prohibited" || mode === "prohibited") return "D02";
   if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
     return "D03";
   if (mode === "public") return "D04";
@@ -287,6 +287,8 @@ function compile(inputs) {
         throw Error("Ambiguous route");
       if ([op.agent.access, op.human].includes("public") && (op.method !== "GET" || op.ownership !== "none"))
         throw Error("Public operations must be unowned reads");
+      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public")
+        throw Error("Delegation exceeds human access");
       const needs = required(op);
       if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
       for (const key of needs) {
@@ -689,6 +691,41 @@ var travel = defineService({
   ]
 });
 
+// src/policy.ts
+var operations = new Map(retail.operations.map((op) => [op.id, op]));
+var policy = Object.freeze(
+  Object.fromEntries([
+    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
+    ["unknown", null]
+  ])
+);
+function evaluate(a, op, ctx, available = true) {
+  if (!available) return "D01";
+  const entry = operations.get(op);
+  if (!entry) return "D02";
+  return decide("retail", entry, a, ctx, ctx.approved);
+}
+function decide(service, entry, a, ctx, approved = false) {
+  const decision = authorise(entry, a, ctx);
+  if (service === "retail" && entry.id === "cancel" && (decision === "D10" || decision === "D11"))
+    return approved ? "D11" : "D10";
+  return decision;
+}
+
+// src/channel.ts
+var agentHeaders = (headers) => [...headers.keys()].some(
+  (k) => /^(authorization$|dpop$|poppy-|signature$|signature-input$|signature-agent$)/i.test(
+    k
+  )
+);
+function channel(req, origin2) {
+  if (agentHeaders(req.headers))
+    return req.headers.has("cookie") ? "reject" : "agent";
+  if (!["GET", "HEAD"].includes(req.method) && req.headers.get("origin") !== origin2)
+    return "csrf";
+  return "browser";
+}
+
 // src/protocol/resource.ts
 var json = (data, status = 200, challenge) => Response.json(data, {
   status,
@@ -819,9 +856,22 @@ function gateway(c) {
       }
     }
     const match = registry.match(req.method, url.pathname);
-    if (!match || match.operation.agent.access === "prohibited")
-      return json({ error: "not_found" }, 404);
+    if (!match) return json({ error: "not_found" }, 404);
     const op = match.operation, challenge = required(op).join(" ");
+    const mode = channel(req, c.origin);
+    if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
+    if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
+    if (mode === "browser" && c.browser) {
+      if (op.human === "prohibited") return json({ error: "not_found" }, 404);
+      try {
+        const actor = await c.browser(req) ?? { kind: "guest" };
+        return await resolveDecision(actor, [], true);
+      } catch {
+        return json({ error: "unavailable" }, 503);
+      }
+    }
+    if (op.agent.access === "prohibited")
+      return json({ error: "not_found" }, 404);
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -852,19 +902,23 @@ function gateway(c) {
       });
       if (accepted !== "ok") return json({ error: accepted }, 400);
       const actor = { kind: "agent", proof: evidence.proof, token };
+      return await resolveDecision(actor, allowed ?? [], allowed !== null);
+    } catch {
+      return json({ error: "unavailable" }, 503);
+    }
+    async function resolveDecision(actor, scopes2, validToken) {
+      const account = actor.kind === "direct" ? actor.account : actor.kind === "agent" && validToken ? actor.token?.account : void 0;
       let details = {};
-      if (token && allowed && op.agent.access !== "public") {
-        if (c.resolve) {
-          const found = await c.resolve(match, token.account);
-          if (!found) return json({ error: "not_found" }, 404);
-          details = found;
-        } else if (op.ownership === "required" || op.agent.access === "conditional")
-          return json({ error: "unavailable" }, 503);
+      if (account && (op.ownership === "required" || actor.kind === "agent" && op.agent.access === "conditional")) {
+        if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
+        const found = await c.resolve(match, account);
+        if (!found) return json({ error: "not_found" }, 404);
+        details = found;
       }
-      const rule = authorise(op, actor, {
+      const rule = decide(match.service, op, actor, {
         ...details,
-        validToken: allowed !== null,
-        scopes: allowed ?? []
+        validToken,
+        scopes: scopes2
       });
       switch (rule) {
         case "D01":
@@ -878,6 +932,10 @@ function gateway(c) {
             401,
             'Bearer error="invalid_token"'
           );
+        case "D05":
+          return json({ rule, error: "login_required" }, 401);
+        case "D09":
+          return json({ rule, error: "mfa_required" }, 403);
         case "D06":
           return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
         case "D08":
@@ -891,8 +949,6 @@ function gateway(c) {
         default:
           return json({ rule, error: "forbidden" }, 403);
       }
-    } catch {
-      return json({ error: "unavailable" }, 503);
     }
   };
 }
@@ -931,24 +987,6 @@ function memorySessions() {
       if (session) session.ended = true;
     }
   };
-}
-
-// src/policy.ts
-var operations = new Map(retail.operations.map((op) => [op.id, op]));
-var policy = Object.freeze(
-  Object.fromEntries([
-    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
-    ["unknown", null]
-  ])
-);
-function evaluate(a, op, ctx, available = true) {
-  if (!available) return "D01";
-  const entry = operations.get(op);
-  if (!entry) return "D02";
-  const decision = authorise(entry, a, ctx);
-  if (op === "cancel" && (decision === "D10" || decision === "D11"))
-    return ctx.approved ? "D11" : "D10";
-  return decision;
 }
 export {
   discover,

@@ -49,10 +49,6 @@ try {
     await write("site" + path, data);
   for (const [path, data] of Object.entries(result.files))
     await write("site" + path, data);
-  await write("private/routing.json", {
-    SITE_ORIGIN: result.profile.site,
-    CONTENT_ROOT: result.profile.contentRoot,
-  });
   await write("private/tasks-preview.json", result.tasks);
   await write("private/mapping.json", result.mapping);
   await write("private/inputs.json", { profile, sheet });

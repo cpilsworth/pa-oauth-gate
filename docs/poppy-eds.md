@@ -60,20 +60,7 @@ Use the [single-domain routing table](cloudflare-eds.md). The publisher adds `/a
 
 ## Install a release
 
-```ts
-import { gateway, publish, type Config } from '../src/protocol'
-import { compile, examples } from '../src/services'
-
-export async function install(config: Omit<Config, 'registry' | 'publication'>,
-  snapshot: {profile: unknown, sheet: unknown}) {
-  const publication = await publish(snapshot.profile, snapshot.sheet, compile(examples))
-  return gateway({ ...config, publication })
-}
-```
-
-Use `private/inputs.json` from the selected build in trusted runtime configuration. Initialise once per release. Supply the site origin, issuer, name, trusted keys, active grant lookup, session store and resource resolver. The gateway refuses conflicting profile configuration. Replace the sample service catalogue in both build and runtime together. The CLI produces `private/tasks-preview.json` for review only. Never mount this directory on the CDN. The repository's private-labelled folder contains only fictitious examples. Real exports must stay outside this public repository.
-
-Register the site resource identifier on the issuer. Check reciprocal issuer metadata and the audience of tokens intended for the API. A deployment involves external configuration beyond this repository.
+The [Worker](../examples/cloudflare/worker.ts) compiles the bundled profile and sheet from `private/inputs.json` and calls [unified](../src/unified.ts) with the selected publication, browser settings and trusted authority adapters. For custom releases change the snapshot import. Use the same service catalogue at build time and runtime. Keep private files and task previews off the CDN. Register the site resource identifier on the issuer and validate the token audience.
 
 ## Smoke checks
 

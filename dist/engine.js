@@ -177,7 +177,7 @@ function required(op) {
 }
 function authorise(op, a, c) {
   const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
-  if (mode === "prohibited") return "D02";
+  if (op.human === "prohibited" || mode === "prohibited") return "D02";
   if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
     return "D03";
   if (mode === "public") return "D04";
@@ -225,9 +225,12 @@ function evaluate(a, op, ctx, available = true) {
   if (!available) return "D01";
   const entry = operations.get(op);
   if (!entry) return "D02";
+  return decide("retail", entry, a, ctx, ctx.approved);
+}
+function decide(service, entry, a, ctx, approved = false) {
   const decision = authorise(entry, a, ctx);
-  if (op === "cancel" && (decision === "D10" || decision === "D11"))
-    return ctx.approved ? "D11" : "D10";
+  if (service === "retail" && entry.id === "cancel" && (decision === "D10" || decision === "D11"))
+    return approved ? "D11" : "D10";
   return decision;
 }
 
@@ -1108,7 +1111,7 @@ function matches(s, a) {
     return false;
   return b.kind === "direct" ? a.kind === "direct" && b.login === s.login : a.kind === "agent" && a.proof.client === b.client && b.version === s.v && b.grant === grant(s);
 }
-function decide(s, a, op, available = true) {
+function decide2(s, a, op, available = true) {
   return evaluate(
     a,
     op,
@@ -1143,7 +1146,7 @@ function request(s, k, op, browser = false) {
     s[lane] = s.note;
     return;
   }
-  const d = decide(s, a, op, k !== "down");
+  const d = decide2(s, a, op, k !== "down");
   if (a.kind === "direct") s.subject = a.account;
   if (a.kind === "agent" && a.token && valid(s, a.token))
     s.subject = a.token.account;
@@ -1325,7 +1328,7 @@ var advance = (s, k) => transition(s, stamp(s, k));
 var replay = (script) => actions(script).reduce((s, k) => advance(s, k), initial());
 export {
   advance,
-  decide,
+  decide2 as decide,
   initial,
   policy,
   replay,

@@ -27,7 +27,7 @@ export type Token = Readonly<{
 }>;
 export type Actor =
   | { kind: "guest" }
-  | { kind: "direct"; account: UserId; fresh: boolean }
+  | { kind: "direct"; account: UserId; fresh: boolean; session?: string }
   | { kind: "agent"; proof: Proof; token: Token | null };
 export type Operation = "products" | "read" | "cancel" | "security" | "unknown";
 export type Binding = Readonly<

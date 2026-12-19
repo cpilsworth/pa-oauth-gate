@@ -1,0 +1,77 @@
+import site from "./browser/index.js";
+import { readSession } from "./browser/session.js";
+import { loadConfig } from "./browser/config.js";
+import { gateway, type Config } from "./protocol/resource";
+import type { UserId } from "./domain";
+import type { Publication } from "./publishing/profile";
+import { route } from "./byo-cdn";
+import { stateClient, type Namespace } from "./state";
+
+export type Authorities = Pick<
+  Config,
+  "client" | "agentKeys" | "issuerKeys" | "resolve" | "active"
+>;
+export interface BrowserEnv {
+  GATE_STATE: Namespace;
+  CLIENT_ID: string;
+  OIDC_CLIENT_SECRET: string;
+  SESSION_HMAC_KEY: string;
+  ORIGIN_HOSTNAME: string;
+  OIDC_CACHE?: unknown;
+  ACCESS_POLICY?: string;
+  POLICY_SOURCE?: string;
+  POLICY_SITE_ID?: string;
+  POLICY_HMAC_KEY?: string;
+  GROUPS_CLAIM?: string;
+  AUDIENCE_MAP?: string;
+  SESSION_TTL?: string;
+  SCOPES?: string;
+  PUSH_INVALIDATION?: string;
+}
+export function unified(
+  publication: Publication,
+  env: BrowserEnv,
+  authority: Authorities,
+) {
+  const { site: origin, issuer, name, contentRoot } = publication.profile;
+  const state = stateClient(env.GATE_STATE, JSON.stringify([origin, issuer]));
+  const browserEnv = {
+    ...env,
+    marker: state.marker,
+    PROFILE_NAME: name,
+    OIDC_ISSUER: issuer,
+    FORWARDED_HOST: new URL(origin).host,
+    REDIRECT_URI: origin + "/.auth/callback",
+    ROUTES: JSON.stringify({
+      callback: "/.auth/callback",
+      logout: "/.auth/logout",
+    }),
+  };
+  const config = loadConfig(browserEnv);
+  const api = gateway({
+    ...authority,
+    publication,
+    origin,
+    issuer,
+    name,
+    accept: state.accept,
+    async browser(req) {
+      const session = await readSession(req, config);
+      if (!session) return null;
+      const age = Math.floor(Date.now() / 1000) - session.mfaAt;
+      return {
+        kind: "direct",
+        account: session.sub as UserId,
+        session: session.jti,
+        fresh: Number.isSafeInteger(session.mfaAt) && age >= 0 && age < 300,
+      };
+    },
+  });
+  return (request: Request) =>
+    route(request, {
+      SITE_ORIGIN: origin,
+      CONTENT_ROOT: contentRoot,
+      pages: { fetch: async (req) => site.fetch(req, browserEnv) },
+      api: { fetch: api },
+    });
+}
