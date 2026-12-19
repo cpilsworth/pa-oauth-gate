@@ -1,6 +1,6 @@
 # Unified Cloudflare Worker for AEM Edge Delivery Services
 
-One [Worker](../examples/cloudflare/worker.ts) serves the selected business profile. It imports [browser delivery](../src/browser/index.js) and the [shared API handler](../src/protocol/resource.ts) in the same process. The old delivery Worker and both service bindings can stay out of this deployment. The identity provider remains external.
+One [Worker](../examples/cloudflare/worker.ts) serves the selected business profile. It imports [browser delivery](../src/browser/index.ts) and the [shared API handler](../src/protocol/resource.ts) in the same process. The old delivery Worker and both service bindings can stay out of this deployment. The identity provider remains external.
 
 | Path | Handling |
 |---|---|
@@ -40,9 +40,9 @@ A demo grant requires client, account, id, version, scopes and expires in Unix s
 ## State and delivery
 
 - The [GateState Durable Object](../src/state.ts) is part of the same Worker deployment. Its SQLite transactions consume login state and proof IDs, track logout and pin agent sessions across isolates. A single object per origin and issuer is suitable for the demo. Session pins persist. Define retention and capacity before production.
-- Static ACCESS_POLICY rules govern EDS pages. For signed Document Authoring rules, configure OIDC_CACHE as a KV namespace, POLICY_SOURCE as required, POLICY_SITE_ID and a separate POLICY_HMAC_KEY secret. Use the [policy compiler](../src/browser/policy-publisher.js) in a trusted publishing job. The Worker verifies snapshots. Publishing is outside the request path. Page rules cannot grant API operations.
+- Static ACCESS_POLICY rules govern EDS pages. For signed Document Authoring rules, configure OIDC_CACHE as a KV namespace, POLICY_SOURCE as required, POLICY_SITE_ID and a separate POLICY_HMAC_KEY secret. Use the [policy compiler](../src/browser/policy-publisher.ts) in a trusted publishing job. The Worker verifies snapshots. Publishing is outside the request path. Page rules cannot grant API operations.
 - Keep direct origin and preview access to protected material restricted. Configure Adobe forwarding, caching and invalidation. Keep callback queries, tokens and cookies out of logs. Purge metadata after switching demos.
-- The [browser modules](../src/browser) were adapted from [oidc-worker-gate at 32913e7](https://github.com/cpilsworth/oidc-worker-gate/tree/32913e75b280ca6bac1f572639d9cf1c29ffbfbe/src). The delivery path retains its JavaScript implementation behind a TypeScript adapter. The protocol sandbox's client remains available for simulation.
+- The [browser modules](../src/browser) were adapted from [oidc-worker-gate at 32913e7](https://github.com/cpilsworth/oidc-worker-gate/tree/32913e75b280ca6bac1f572639d9cf1c29ffbfbe/src). They have since been converted to strict TypeScript, so upstream fixes are ported by hand. The [conformance suite](../test/gate-conformance) checks the result against the upstream RP test matrix. The protocol sandbox's client remains available for simulation.
 
 ## Verification
 

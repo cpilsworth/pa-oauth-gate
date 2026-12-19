@@ -1,0 +1,21 @@
+{
+  // Type-checks the conformance suite against the Workers runtime rather than
+  // Node. `npm run check` generates .cloudflare/types (Workers runtime types plus
+  // the Env inferred from cloudflare.config.ts) with `cf workers types` first.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024"],
+    "types": ["@cloudflare/vitest-plugin/types"]
+  },
+  // vitest.config.ts and cloudflare.config.ts run in Node: the root tsconfig checks them.
+  "include": [
+    "*.test.ts",
+    "helpers.ts",
+    "mock-op.ts",
+    "entry.ts",
+    "marker.ts",
+    ".cloudflare/types"
+  ],
+  "exclude": [],
+  "files": []
+}

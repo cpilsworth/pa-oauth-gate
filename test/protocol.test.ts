@@ -453,8 +453,8 @@ import { vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { GateState, type Namespace } from "../src/state";
 import { unified } from "../src/unified";
-import { mintSessionCookie } from "../src/browser/session.js";
-import { loadConfig } from "../src/browser/config.js";
+import { mintSessionCookie } from "../src/browser/session";
+import { loadConfig } from "../src/browser/config";
 import { channel } from "../src/channel";
 function fixtureState(): Namespace {
   const db = new DatabaseSync(":memory:");
@@ -759,7 +759,7 @@ test("HTTP traces agree with the executable FSM before confirmation", async () =
   ]);
 });
 
-import { buildSignedPolicyEnvelope } from "../src/browser/policy-publisher.js";
+import { buildSignedPolicyEnvelope } from "../src/browser/policy-publisher";
 test("signed DA page access cannot make business operations public", async () => {
   const { env, publication } = await setupUnified();
   const key = "p".repeat(40);

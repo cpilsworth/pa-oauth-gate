@@ -1,6 +1,6 @@
-import site from "./browser/index.js";
-import { readSession } from "./browser/session.js";
-import { loadConfig } from "./browser/config.js";
+import site from "./browser";
+import { readSession } from "./browser/session";
+import { loadConfig } from "./browser/config";
 import { gateway, type Config } from "./protocol/resource";
 import type { UserId } from "./domain";
 import type { Publication } from "./publishing/profile";
@@ -58,12 +58,17 @@ export function unified(
     async browser(req) {
       const session = await readSession(req, config);
       if (!session) return null;
-      const age = Math.floor(Date.now() / 1000) - session.mfaAt;
+      // Sessions without a step-up record (mfaAt null) are never fresh.
+      const mfaAt = session.mfaAt;
+      const age =
+        typeof mfaAt === "number"
+          ? Math.floor(Date.now() / 1000) - mfaAt
+          : Number.NaN;
       return {
         kind: "direct",
         account: session.sub as UserId,
         session: session.jti,
-        fresh: Number.isSafeInteger(session.mfaAt) && age >= 0 && age < 300,
+        fresh: Number.isSafeInteger(mfaAt) && age >= 0 && age < 300,
       };
     },
   });

@@ -8,7 +8,7 @@ export default defineConfig({
   worker: {
     name: "pa-gate-conformance",
     compatibilityDate: "2025-06-01",
-    entrypoint: "./entry.js",
+    entrypoint: "./entry.ts",
     env: {
       OIDC_ISSUER: bindings.text("https://dev-37naouno.us.auth0.com"),
       CLIENT_ID: bindings.text("IgIFZftc6r4IkUBxGhgfwCBgTQaaMpeO"),
@@ -128,7 +128,7 @@ export default defineConfig({
         }),
       ),
       OIDC_CACHE: bindings.kv({ id: "gate-conformance-test-kv" }),
-      // entry.js and marker.js reach GateState through this binding, as src/unified.ts does.
+      // entry.ts and marker.ts reach GateState through this binding, as src/unified.ts does.
       GATE_STATE: bindings.durableObject({
         worker: "pa-gate-conformance",
         exportName: "GateState",
