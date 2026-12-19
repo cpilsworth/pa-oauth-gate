@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Delegated access · State simulator</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f6f8;
+      color: #192a40;
+      font:
+        14px system-ui,
+        sans-serif;
+    }
+    header,
+    .row,
+    nav,
+    .bar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #14263b;
+      color: white;
+      padding: 15px max(4%, calc((100% - 1210px) / 2));
+      font-size: 17px;
+      font-weight: 650;
+    }
+    header small {
+      color: #adbdcf;
+      font-weight: 400;
+    }
+    svg {
+      vertical-align: middle;
+    }
+    .push {
+      margin-left: auto;
+    }
+    main {
+      max-width: 1250px;
+      margin: auto;
+      padding: 22px 20px;
+    }
+    button,
+    select,
+    label.btn {
+      font: inherit;
+      font-weight: 550;
+      color: inherit;
+      border: 1px solid #d5dce4;
+      border-radius: 8px;
+      background: white;
+      padding: 9px 13px;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button:hover,
+    select:hover,
+    label.btn:hover {
+      border-color: #178773;
+      background: #effbf8;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    header button,
+    header label.btn {
+      color: white;
+      background: #21374f;
+      border-color: #46596e;
+      font-size: 13px;
+    }
+    header button:hover,
+    header label.btn:hover {
+      background: #32526e;
+    }
+    h1 {
+      font-size: 27px;
+      letter-spacing: -1px;
+      margin: 0;
+    }
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+    p {
+      margin: 6px 0;
+      line-height: 1.5;
+      color: #516278;
+    }
+    small,
+    .tag,
+    code,
+    time {
+      font:
+        12px ui-monospace,
+        monospace;
+    }
+    small,
+    .muted {
+      color: #607186;
+    }
+    .tag {
+      font-size: 11px;
+      letter-spacing: 1.3px;
+      font-weight: bold;
+      text-transform: uppercase;
+      color: #54677e;
+    }
+    nav {
+      margin: 18px 0 14px;
+    }
+    nav select {
+      flex: 1;
+      min-width: 180px;
+    }
+    button.primary {
+      background: #096e61;
+      color: white;
+      border-color: #096e61;
+    }
+    button.primary:hover {
+      background: #04584e;
+    }
+    section,
+    aside,
+    footer,
+    details {
+      background: white;
+      border: 1px solid #dae0e7;
+      border-radius: 13px;
+      overflow: hidden;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 1.9fr 1fr;
+      gap: 14px;
+    }
+    .bar {
+      padding: 15px 18px;
+      border-bottom: 1px solid #e3e8ed;
+    }
+    .lanes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background:
+        radial-gradient(#dce3ed 0.9px, transparent 1px) 0 0/16px 16px,
+        #f9fbfd;
+    }
+    .lane {
+      padding: 17px 8px;
+      text-align: center;
+    }
+    .lane + .lane {
+      border-left: 1px solid #dee5ee;
+    }
+    .lane b {
+      font-size: 15px;
+    }
+    .lane small {
+      display: block;
+      margin-top: 3px;
+    }
+    .node {
+      background: white;
+      max-width: 235px;
+      width: 94%;
+      margin: auto;
+      border: 1px solid #ccd6e2;
+      border-radius: 9px;
+      padding: 9px;
+      box-shadow: 0 2px 3px #14263b08;
+    }
+    .node strong {
+      display: block;
+      margin-top: 4px;
+    }
+    .active {
+      background: #e2f8f0;
+      border-color: #129480;
+      color: #056151;
+    }
+    .warn {
+      background: #fff3df;
+      color: #915200;
+      border-color: #eabe77;
+    }
+    .bad {
+      background: #ffeded;
+      color: #a83439;
+      border-color: #eaa1a5;
+    }
+    .line {
+      height: 24px;
+      width: 2px;
+      background: #afbccb;
+      margin: auto;
+      position: relative;
+    }
+    .line:after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: -4px;
+      border: 5px solid transparent;
+      border-top-color: #afbccb;
+      border-bottom: 0;
+    }
+    .lane .line:first-of-type {
+      margin-top: 12px;
+    }
+    .shared {
+      padding: 12px;
+      background: #eef2f7;
+      border-top: 1px solid #dbe2ea;
+      text-align: center;
+    }
+    .shared .node {
+      max-width: 340px;
+    }
+    .result {
+      padding: 15px 18px;
+      min-height: 110px;
+    }
+    .result p {
+      font-size: 13px;
+    }
+    .pill {
+      border-radius: 6px;
+      font: 12px monospace;
+      padding: 4px 7px;
+      background: #eaf0f6;
+      color: #344b68;
+    }
+    .pad {
+      padding: 14px 17px;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .kv span {
+      color: #5b6d82;
+    }
+    .kv b {
+      text-align: right;
+      font-weight: 600;
+    }
+    hr {
+      border: none;
+      border-bottom: 1px solid #e2e8ef;
+      margin: 12px 0;
+    }
+    .actions button {
+      font-size: 12px;
+      padding: 7px 10px;
+    }
+    .actions {
+      gap: 6px;
+      margin-top: 10px;
+    }
+    footer,
+    details {
+      margin-top: 14px;
+    }
+    input[type="range"] {
+      accent-color: #087766;
+      width: 100%;
+      margin: 12px 0;
+    }
+    #log {
+      display: flex;
+      gap: 6px;
+      overflow: auto;
+      padding: 2px 1px 8px;
+    }
+    #log button {
+      text-align: left;
+      min-width: 156px;
+      font-size: 12px;
+    }
+    #log small {
+      display: block;
+      margin-bottom: 5px;
+    }
+    #log .now {
+      background: #18324b;
+      color: white;
+    }
+    #log .now small {
+      color: #87ead0;
+    }
+    summary {
+      cursor: pointer;
+      padding: 14px;
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      font-size: 13px;
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      padding: 9px;
+      text-align: left;
+      border-top: 1px solid #e4e9ee;
+    }
+    #rules {
+      overflow: auto;
+      max-height: 380px;
+    }
+    .focus {
+      background: #def8ed;
+    }
+    .hint {
+      font-size: 12px;
+    }
+    .branch {
+      margin-top: 12px;
+    }
+    .branch select {
+      flex: 1;
+      min-width: 145px;
+    }
+    #message {
+      color: #9c3030;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #59b9ed;
+    }
+    @media (max-width: 800px) {
+      article {
+        grid-template-columns: 1fr;
+      }
+      main {
+        padding: 14px 10px;
+      }
+      header {
+        font-size: 15px;
+      }
+      header small {
+        display: none;
+      }
+      nav select {
+        flex-basis: 100%;
+      }
+      .lane {
+        padding: 14px 3px;
+      }
+      .node {
+        font-size: 13px;
+      }
+      .tag {
+        font-size: 10px;
+      }
+      h1 {
+        font-size: 23px;
+      }
+      .bar {
+        padding: 12px;
+      }
+      .lane small {
+        font-size: 10px;
+      }
+      .push {
+        margin-left: 0;
+      }
+      header button,
+      header label.btn {
+        padding: 7px;
+      }
+    }
+    .move {
+      display: inline-block;
+      padding: 5px 7px;
+      background: #eef3fa;
+      border-radius: 5px;
+      margin: 2px 0;
+    }
+    .move b {
+      color: #087766;
+    }
+    .result {
+      min-height: 130px;
+    }
+    .lane,
+    .branch,
+    section,
+    aside {
+      min-width: 0;
+    }
+    #log button {
+      flex-shrink: 0;
+    }
+    .node {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <header>
+    <svg
+      width="32"
+      height="30"
+      viewBox="0 0 32 30"
+      fill="none"
+      stroke="#65dfbd"
+      stroke-width="2.5"
+    >
+      <path d="M6 5v9q0 10 10 10h8M6 15h10q9 0 9-10" />
+      <circle cx="6" cy="5" r="3" fill="#14263b" />
+      <circle cx="25" cy="5" r="3" fill="#14263b" />
+      <circle cx="25" cy="24" r="3" fill="#14263b" /></svg
+    >Delegated access <small> / &nbsp; FSM simulator</small
+    ><span class="push"></span><button id="im">Import</button
+    ><input type="file" id="file" hidden accept=".json" /><button id="ex">
+      Export log ↓
+    </button>
+  </header>
+  <main>
+    <div class="row">
+      <h1>Order cancellation</h1>
+      <span class="pill push">O42 · Customer C1</span
+      ><span class="pill">Simulated evidence</span>
+    </div>
+    <nav>
+      <select id="scene" aria-label="Scenario"></select
+      ><button id="reset">Reset</button><button id="back">← Back</button
+      ><button id="play">▶ Play</button
+      ><button class="primary" id="next">Step →</button>
+    </nav>
+    <div id="message" role="alert"></div>
+    <article>
+      <section>
+        <div class="bar">
+          <h2>Access paths</h2>
+          <span class="push tag" id="count"></span>
+        </div>
+        <div id="graph"></div>
+        <div class="result" id="result" aria-live="polite"></div>
+      </section>
+      <aside>
+        <div class="bar">
+          <h2>Identity & authority</h2>
+          <time class="push" id="clock"></time>
+        </div>
+        <div class="pad">
+          <div id="info"></div>
+          <hr />
+          <div class="tag">Change the run</div>
+          <div class="row actions" id="actions"></div>
+          <div class="row branch">
+            <select id="event" aria-label="Manual event"></select
+            ><button id="apply">Apply</button>
+          </div>
+          <p class="hint">
+            Changes insert a step before the next event. Rewind to explore a
+            different outcome.
+          </p>
+          <div class="row">
+            <button id="fork">Branch here</button
+            ><button id="undo">Undo edit</button>
+          </div>
+        </div>
+      </aside>
+    </article>
+    <footer class="pad">
+      <div class="row">
+        <h2>Event timeline</h2>
+        <small class="push" id="up"></small>
+      </div>
+      <input aria-label="Timeline" type="range" id="scrub" min="0" />
+      <div id="log"></div>
+      <p id="goal"></p>
+    </footer>
+    <details>
+      <summary>Transition catalogue · 5 machines / 48 rules</summary>
+      <div id="rules"></div>
+    </details>
+    <p class="hint">
+      Phase 3 · TypeScript 0.3 · Offline simulation. Protocol checks, customer
+      approvals and service responses are synthetic. Times are relative to the
+      start of the run.
+    </p>
+  </main>
+  <script>
+    /*BUNDLE*/
+  </script>
+</html>

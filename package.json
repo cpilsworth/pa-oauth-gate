@@ -1,0 +1,20 @@
+{
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "fast-check": "^4.11.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "name": "delegated-access-gateway",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc",
+    "test": "vitest run",
+    "build": "npm run check && node scripts/build.mjs",
+    "verify": "npm run build && npm test"
+  }
+}

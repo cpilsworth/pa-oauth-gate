@@ -1,0 +1,1791 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Delegated access · State simulator</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f6f8;
+      color: #192a40;
+      font:
+        14px system-ui,
+        sans-serif;
+    }
+    header,
+    .row,
+    nav,
+    .bar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #14263b;
+      color: white;
+      padding: 15px max(4%, calc((100% - 1210px) / 2));
+      font-size: 17px;
+      font-weight: 650;
+    }
+    header small {
+      color: #adbdcf;
+      font-weight: 400;
+    }
+    svg {
+      vertical-align: middle;
+    }
+    .push {
+      margin-left: auto;
+    }
+    main {
+      max-width: 1250px;
+      margin: auto;
+      padding: 22px 20px;
+    }
+    button,
+    select,
+    label.btn {
+      font: inherit;
+      font-weight: 550;
+      color: inherit;
+      border: 1px solid #d5dce4;
+      border-radius: 8px;
+      background: white;
+      padding: 9px 13px;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button:hover,
+    select:hover,
+    label.btn:hover {
+      border-color: #178773;
+      background: #effbf8;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    header button,
+    header label.btn {
+      color: white;
+      background: #21374f;
+      border-color: #46596e;
+      font-size: 13px;
+    }
+    header button:hover,
+    header label.btn:hover {
+      background: #32526e;
+    }
+    h1 {
+      font-size: 27px;
+      letter-spacing: -1px;
+      margin: 0;
+    }
+    h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+    p {
+      margin: 6px 0;
+      line-height: 1.5;
+      color: #516278;
+    }
+    small,
+    .tag,
+    code,
+    time {
+      font:
+        12px ui-monospace,
+        monospace;
+    }
+    small,
+    .muted {
+      color: #607186;
+    }
+    .tag {
+      font-size: 11px;
+      letter-spacing: 1.3px;
+      font-weight: bold;
+      text-transform: uppercase;
+      color: #54677e;
+    }
+    nav {
+      margin: 18px 0 14px;
+    }
+    nav select {
+      flex: 1;
+      min-width: 180px;
+    }
+    button.primary {
+      background: #096e61;
+      color: white;
+      border-color: #096e61;
+    }
+    button.primary:hover {
+      background: #04584e;
+    }
+    section,
+    aside,
+    footer,
+    details {
+      background: white;
+      border: 1px solid #dae0e7;
+      border-radius: 13px;
+      overflow: hidden;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 1.9fr 1fr;
+      gap: 14px;
+    }
+    .bar {
+      padding: 15px 18px;
+      border-bottom: 1px solid #e3e8ed;
+    }
+    .lanes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background:
+        radial-gradient(#dce3ed 0.9px, transparent 1px) 0 0/16px 16px,
+        #f9fbfd;
+    }
+    .lane {
+      padding: 17px 8px;
+      text-align: center;
+    }
+    .lane + .lane {
+      border-left: 1px solid #dee5ee;
+    }
+    .lane b {
+      font-size: 15px;
+    }
+    .lane small {
+      display: block;
+      margin-top: 3px;
+    }
+    .node {
+      background: white;
+      max-width: 235px;
+      width: 94%;
+      margin: auto;
+      border: 1px solid #ccd6e2;
+      border-radius: 9px;
+      padding: 9px;
+      box-shadow: 0 2px 3px #14263b08;
+    }
+    .node strong {
+      display: block;
+      margin-top: 4px;
+    }
+    .active {
+      background: #e2f8f0;
+      border-color: #129480;
+      color: #056151;
+    }
+    .warn {
+      background: #fff3df;
+      color: #915200;
+      border-color: #eabe77;
+    }
+    .bad {
+      background: #ffeded;
+      color: #a83439;
+      border-color: #eaa1a5;
+    }
+    .line {
+      height: 24px;
+      width: 2px;
+      background: #afbccb;
+      margin: auto;
+      position: relative;
+    }
+    .line:after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: -4px;
+      border: 5px solid transparent;
+      border-top-color: #afbccb;
+      border-bottom: 0;
+    }
+    .lane .line:first-of-type {
+      margin-top: 12px;
+    }
+    .shared {
+      padding: 12px;
+      background: #eef2f7;
+      border-top: 1px solid #dbe2ea;
+      text-align: center;
+    }
+    .shared .node {
+      max-width: 340px;
+    }
+    .result {
+      padding: 15px 18px;
+      min-height: 110px;
+    }
+    .result p {
+      font-size: 13px;
+    }
+    .pill {
+      border-radius: 6px;
+      font: 12px monospace;
+      padding: 4px 7px;
+      background: #eaf0f6;
+      color: #344b68;
+    }
+    .pad {
+      padding: 14px 17px;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .kv span {
+      color: #5b6d82;
+    }
+    .kv b {
+      text-align: right;
+      font-weight: 600;
+    }
+    hr {
+      border: none;
+      border-bottom: 1px solid #e2e8ef;
+      margin: 12px 0;
+    }
+    .actions button {
+      font-size: 12px;
+      padding: 7px 10px;
+    }
+    .actions {
+      gap: 6px;
+      margin-top: 10px;
+    }
+    footer,
+    details {
+      margin-top: 14px;
+    }
+    input[type="range"] {
+      accent-color: #087766;
+      width: 100%;
+      margin: 12px 0;
+    }
+    #log {
+      display: flex;
+      gap: 6px;
+      overflow: auto;
+      padding: 2px 1px 8px;
+    }
+    #log button {
+      text-align: left;
+      min-width: 156px;
+      font-size: 12px;
+    }
+    #log small {
+      display: block;
+      margin-bottom: 5px;
+    }
+    #log .now {
+      background: #18324b;
+      color: white;
+    }
+    #log .now small {
+      color: #87ead0;
+    }
+    summary {
+      cursor: pointer;
+      padding: 14px;
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      font-size: 13px;
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      padding: 9px;
+      text-align: left;
+      border-top: 1px solid #e4e9ee;
+    }
+    #rules {
+      overflow: auto;
+      max-height: 380px;
+    }
+    .focus {
+      background: #def8ed;
+    }
+    .hint {
+      font-size: 12px;
+    }
+    .branch {
+      margin-top: 12px;
+    }
+    .branch select {
+      flex: 1;
+      min-width: 145px;
+    }
+    #message {
+      color: #9c3030;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #59b9ed;
+    }
+    @media (max-width: 800px) {
+      article {
+        grid-template-columns: 1fr;
+      }
+      main {
+        padding: 14px 10px;
+      }
+      header {
+        font-size: 15px;
+      }
+      header small {
+        display: none;
+      }
+      nav select {
+        flex-basis: 100%;
+      }
+      .lane {
+        padding: 14px 3px;
+      }
+      .node {
+        font-size: 13px;
+      }
+      .tag {
+        font-size: 10px;
+      }
+      h1 {
+        font-size: 23px;
+      }
+      .bar {
+        padding: 12px;
+      }
+      .lane small {
+        font-size: 10px;
+      }
+      .push {
+        margin-left: 0;
+      }
+      header button,
+      header label.btn {
+        padding: 7px;
+      }
+    }
+    .move {
+      display: inline-block;
+      padding: 5px 7px;
+      background: #eef3fa;
+      border-radius: 5px;
+      margin: 2px 0;
+    }
+    .move b {
+      color: #087766;
+    }
+    .result {
+      min-height: 130px;
+    }
+    .lane,
+    .branch,
+    section,
+    aside {
+      min-width: 0;
+    }
+    #log button {
+      flex-shrink: 0;
+    }
+    .node {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <header>
+    <svg
+      width="32"
+      height="30"
+      viewBox="0 0 32 30"
+      fill="none"
+      stroke="#65dfbd"
+      stroke-width="2.5"
+    >
+      <path d="M6 5v9q0 10 10 10h8M6 15h10q9 0 9-10" />
+      <circle cx="6" cy="5" r="3" fill="#14263b" />
+      <circle cx="25" cy="5" r="3" fill="#14263b" />
+      <circle cx="25" cy="24" r="3" fill="#14263b" /></svg
+    >Delegated access <small> / &nbsp; FSM simulator</small
+    ><span class="push"></span><button id="im">Import</button
+    ><input type="file" id="file" hidden accept=".json" /><button id="ex">
+      Export log ↓
+    </button>
+  </header>
+  <main>
+    <div class="row">
+      <h1>Order cancellation</h1>
+      <span class="pill push">O42 · Customer C1</span
+      ><span class="pill">Simulated evidence</span>
+    </div>
+    <nav>
+      <select id="scene" aria-label="Scenario"></select
+      ><button id="reset">Reset</button><button id="back">← Back</button
+      ><button id="play">▶ Play</button
+      ><button class="primary" id="next">Step →</button>
+    </nav>
+    <div id="message" role="alert"></div>
+    <article>
+      <section>
+        <div class="bar">
+          <h2>Access paths</h2>
+          <span class="push tag" id="count"></span>
+        </div>
+        <div id="graph"></div>
+        <div class="result" id="result" aria-live="polite"></div>
+      </section>
+      <aside>
+        <div class="bar">
+          <h2>Identity & authority</h2>
+          <time class="push" id="clock"></time>
+        </div>
+        <div class="pad">
+          <div id="info"></div>
+          <hr />
+          <div class="tag">Change the run</div>
+          <div class="row actions" id="actions"></div>
+          <div class="row branch">
+            <select id="event" aria-label="Manual event"></select
+            ><button id="apply">Apply</button>
+          </div>
+          <p class="hint">
+            Changes insert a step before the next event. Rewind to explore a
+            different outcome.
+          </p>
+          <div class="row">
+            <button id="fork">Branch here</button
+            ><button id="undo">Undo edit</button>
+          </div>
+        </div>
+      </aside>
+    </article>
+    <footer class="pad">
+      <div class="row">
+        <h2>Event timeline</h2>
+        <small class="push" id="up"></small>
+      </div>
+      <input aria-label="Timeline" type="range" id="scrub" min="0" />
+      <div id="log"></div>
+      <p id="goal"></p>
+    </footer>
+    <details>
+      <summary>Transition catalogue · 5 machines / 48 rules</summary>
+      <div id="rules"></div>
+    </details>
+    <p class="hint">
+      Phase 3 · TypeScript 0.3 · Offline simulation. Protocol checks, customer
+      approvals and service responses are synthetic. Times are relative to the
+      start of the run.
+    </p>
+  </main>
+  <script>
+    "use strict";
+(() => {
+  // src/catalogue.ts
+  var model = {
+    version: "0.3",
+    semantics: "First applicable decision wins. = retains source. Typed guards live in src/engine.ts.",
+    machines: [
+      {
+        id: "A",
+        name: "Actor verification",
+        transitions: [
+          {
+            id: "A01",
+            sources: ["New"],
+            event: "browser",
+            guard: "valid company session",
+            target: "Direct",
+            effect: "Attach verified account"
+          },
+          {
+            id: "A02",
+            sources: ["New"],
+            event: "browser",
+            guard: "absent or expired session",
+            target: "Guest",
+            effect: "Clear stale cookie"
+          },
+          {
+            id: "A03",
+            sources: ["New"],
+            event: "pap",
+            guard: "unsupported or absent version",
+            target: "Rejected",
+            effect: "400 version_unsupported"
+          },
+          {
+            id: "A04",
+            sources: ["New"],
+            event: "pap",
+            guard: "compatible version",
+            target: "Checking",
+            effect: "Verify session proof"
+          },
+          {
+            id: "A05",
+            sources: ["Checking"],
+            event: "invalid",
+            guard: "missing or failed proof, binding or client check",
+            target: "Rejected",
+            effect: "400 invalid_session"
+          },
+          {
+            id: "A06",
+            sources: ["Checking"],
+            event: "ended",
+            guard: "verified but ended or valid token changes pinned account",
+            target: "Rejected",
+            effect: "400 session_ended"
+          },
+          {
+            id: "A07",
+            sources: ["Checking"],
+            event: "verified",
+            guard: "live or new session",
+            target: "Agent",
+            effect: "Record continuity and pass token evidence to D"
+          },
+          {
+            id: "A08",
+            sources: ["New"],
+            event: "conflict",
+            guard: "mixed credentials or channel mismatch",
+            target: "Rejected",
+            effect: "400 bad_request"
+          }
+        ],
+        initial: "New"
+      },
+      {
+        id: "H",
+        name: "Human authentication",
+        transitions: [
+          {
+            id: "H01",
+            sources: ["Out"],
+            event: "start",
+            guard: "fresh login attempt",
+            target: "Pending",
+            effect: "Begin code flow with PKCE"
+          },
+          {
+            id: "H02",
+            sources: ["Pending"],
+            event: "callback",
+            guard: "correlation and issuer match",
+            target: "Checking",
+            effect: "Redeem once and verify ID token"
+          },
+          {
+            id: "H03",
+            sources: ["Pending"],
+            event: "invalid",
+            guard: "mismatch, refusal or timeout",
+            target: "Out",
+            effect: "Clear attempt"
+          },
+          {
+            id: "H04",
+            sources: ["Checking"],
+            event: "success",
+            guard: "validated tokens and subject",
+            target: "In",
+            effect: "Rotate session and record assurance"
+          },
+          {
+            id: "H05",
+            sources: ["Checking"],
+            event: "failure",
+            guard: "exchange or validation fails",
+            target: "Out",
+            effect: "Clear attempt"
+          },
+          {
+            id: "H06",
+            sources: ["In"],
+            event: "stepUp",
+            guard: "operation requires stronger evidence",
+            target: "Elevating",
+            effect: "Issue bound challenge"
+          },
+          {
+            id: "H07",
+            sources: ["Elevating"],
+            event: "success",
+            guard: "same account and valid fresh proof",
+            target: "In",
+            effect: "Update assurance"
+          },
+          {
+            id: "H08",
+            sources: ["Elevating"],
+            event: "failure",
+            guard: "original session still valid",
+            target: "In",
+            effect: "Keep old assurance and refuse operation"
+          },
+          {
+            id: "H09",
+            sources: ["In", "Elevating"],
+            event: "expire",
+            guard: "timeout or logout",
+            target: "Out",
+            effect: "Invalidate browser session"
+          }
+        ],
+        initial: "Out"
+      },
+      {
+        id: "G",
+        name: "OAuth delegation",
+        transitions: [
+          {
+            id: "G01",
+            sources: ["Absent"],
+            event: "request",
+            guard: "user initiates connection",
+            target: "Pending",
+            effect: "Request consent for specified scopes"
+          },
+          {
+            id: "G02",
+            sources: ["Pending"],
+            event: "refuse",
+            guard: "declined, expired or failed",
+            target: "Absent",
+            effect: "Issue nothing"
+          },
+          {
+            id: "G03",
+            sources: ["Pending"],
+            event: "issue",
+            guard: "user approved and issuer completed exchange",
+            target: "Live",
+            effect: "Record actual nonempty granted subset"
+          },
+          {
+            id: "G04",
+            sources: ["Live"],
+            event: "expand",
+            guard: "additional permission sought",
+            target: "Extending",
+            effect: "Keep prior grant effective"
+          },
+          {
+            id: "G05",
+            sources: ["Extending"],
+            event: "decline",
+            guard: "refusal or timeout",
+            target: "Live",
+            effect: "Keep existing scopes"
+          },
+          {
+            id: "G06",
+            sources: ["Extending"],
+            event: "issue",
+            guard: "successful authorised replacement",
+            target: "Live",
+            effect: "Store actual grant and increment version"
+          },
+          {
+            id: "G07",
+            sources: ["Live", "Extending"],
+            event: "refresh",
+            guard: "valid refresh for this grant",
+            target: "=",
+            effect: "Issue permitted subset without widening grant"
+          },
+          {
+            id: "G08",
+            sources: ["Live", "Extending"],
+            event: "revoke",
+            guard: "disconnect, grant expiry or confirmed revocation",
+            target: "Closed",
+            effect: "Increment version and block use"
+          },
+          {
+            id: "G09",
+            sources: ["Closed"],
+            event: "reconnect",
+            guard: "fresh user initiation",
+            target: "Pending",
+            effect: "Create separate attempt and preserve closed grant history"
+          }
+        ],
+        initial: "Absent"
+      },
+      {
+        id: "D",
+        name: "Request decision",
+        transitions: [
+          {
+            id: "D01",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "policy or authority dependency unavailable",
+            target: "Unavailable",
+            effect: "503"
+          },
+          {
+            id: "D02",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "unknown operation or prohibited channel",
+            target: "Denied",
+            effect: "403"
+          },
+          {
+            id: "D03",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "agent supplied expired, revoked or otherwise invalid token",
+            target: "InvalidToken",
+            effect: "401 invalid_token"
+          },
+          {
+            id: "D04",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "public action",
+            target: "Allowed",
+            effect: "Serve public representation only"
+          },
+          {
+            id: "D05",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "guest on protected browser page",
+            target: "Login",
+            effect: "302 to OIDC"
+          },
+          {
+            id: "D06",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "agent missing account token",
+            target: "Challenge",
+            effect: "401 Bearer with required scope"
+          },
+          {
+            id: "D07",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "account lacks entitlement or ownership",
+            target: "Denied",
+            effect: "403"
+          },
+          {
+            id: "D08",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "agent lacks required effective scope",
+            target: "MoreScope",
+            effect: "403 insufficient_scope with required scope"
+          },
+          {
+            id: "D09",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "direct session lacks mandated assurance",
+            target: "StepUp",
+            effect: "Start H challenge"
+          },
+          {
+            id: "D10",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "confirmation required and no matching approval",
+            target: "Approval",
+            effect: "Create or report pending T, no mutation"
+          },
+          {
+            id: "D11",
+            sources: ["Evaluate"],
+            event: "check",
+            guard: "all applicable checks pass",
+            target: "Allowed",
+            effect: "Read or submit conditional commit"
+          }
+        ],
+        initial: "Evaluate"
+      },
+      {
+        id: "T",
+        name: "Transaction approval",
+        transitions: [
+          {
+            id: "T01",
+            sources: ["None"],
+            event: "propose",
+            guard: "eligible request, unique operation ID",
+            target: "Waiting",
+            effect: "Display immutable operation to account holder"
+          },
+          {
+            id: "T02",
+            sources: ["Waiting"],
+            event: "confirm",
+            guard: "same account, fresh required assurance and exact details",
+            target: "Approved",
+            effect: "Record one-use confirmation"
+          },
+          {
+            id: "T03",
+            sources: ["Waiting"],
+            event: "decline",
+            guard: "customer refuses",
+            target: "Rejected",
+            effect: "Close without mutation"
+          },
+          {
+            id: "T04",
+            sources: ["Waiting", "Approved"],
+            event: "invalidate",
+            guard: "expiry, changed details or authority withdrawn",
+            target: "Cancelled",
+            effect: "Discard approval"
+          },
+          {
+            id: "T05",
+            sources: ["Approved"],
+            event: "submit",
+            guard: "fresh request with matching operation",
+            target: "Checking",
+            effect: "Rerun A and D with current facts"
+          },
+          {
+            id: "T06",
+            sources: ["Checking"],
+            event: "fail",
+            guard: "decision other than Allowed or stale binding",
+            target: "Cancelled",
+            effect: "No mutation"
+          },
+          {
+            id: "T07",
+            sources: ["Checking"],
+            event: "commit",
+            guard: "Allowed and atomic preconditions hold",
+            target: "Committed",
+            effect: "Consume approval and persist command once"
+          },
+          {
+            id: "T08",
+            sources: ["Committed"],
+            event: "complete",
+            guard: "service confirms success",
+            target: "Done",
+            effect: "Store result"
+          },
+          {
+            id: "T09",
+            sources: ["Committed"],
+            event: "unknown",
+            guard: "uncertain delivery",
+            target: "Reconciling",
+            effect: "Query by idempotency key"
+          },
+          {
+            id: "T10",
+            sources: ["Reconciling"],
+            event: "complete",
+            guard: "confirmed applied",
+            target: "Done",
+            effect: "Store result"
+          },
+          {
+            id: "T11",
+            sources: ["Committed", "Reconciling"],
+            event: "failed",
+            guard: "confirmed no business effect",
+            target: "Failed",
+            effect: "Require new proposal for retry"
+          }
+        ],
+        initial: "None"
+      }
+    ],
+    scenarios: [
+      {
+        id: "I01",
+        property: "Identity separation",
+        stimulus: "Verified PAP session without token reads products then O42",
+        expected: "Public response then 401 with orders:read, no account data"
+      },
+      {
+        id: "I02",
+        property: "Direct access",
+        stimulus: "Guest requests O42, completes OIDC and retries",
+        expected: "302 then Allowed for C1"
+      },
+      {
+        id: "I03",
+        property: "Login integrity",
+        stimulus: "Callback state mismatch then late success",
+        expected: "Out, no session created"
+      },
+      {
+        id: "I04",
+        property: "Proof binding",
+        stimulus: "Wrong proof target or token client mismatch",
+        expected: "400 invalid_session, no fallback"
+      },
+      {
+        id: "I05",
+        property: "Session continuity",
+        stimulus: "End session then present old sid, then fresh sid with valid token",
+        expected: "400 session_ended then Allowed"
+      },
+      {
+        id: "I06",
+        property: "Per-request authority",
+        stimulus: "Read O42 with token then omit it on same sid",
+        expected: "Allowed then 401"
+      },
+      {
+        id: "I07",
+        property: "Least privilege",
+        stimulus: "C2 has orders:read and requests C1's O42",
+        expected: "403, no resource or consent prompt"
+      },
+      {
+        id: "I08",
+        property: "Scope isolation",
+        stimulus: "Read-only agent requests cancellation, user declines expansion",
+        expected: "403 insufficient_scope, original read still Allowed"
+      },
+      {
+        id: "I09",
+        property: "Expiry independence",
+        stimulus: "Token expires then agent refreshes within live grant",
+        expected: "401 invalid_token then Allowed on fresh read"
+      },
+      {
+        id: "I10",
+        property: "Actor restriction",
+        stimulus: "Agent presents broad token for security settings",
+        expected: "403, no escalation"
+      },
+      {
+        id: "I11",
+        property: "Assurance",
+        stimulus: "Direct customer requests security settings and fails step-up",
+        expected: "No security data, original assurance unchanged"
+      },
+      {
+        id: "I12",
+        property: "Approval binding",
+        stimulus: "C1 confirms cancellation, submitted parameters change",
+        expected: "Original approval cancelled, zero commits"
+      },
+      {
+        id: "I13",
+        property: "Revocation precedence",
+        stimulus: "Disconnect after confirmation before conditional commit",
+        expected: "Zero commits, stale token rejected, direct read still Allowed"
+      },
+      {
+        id: "I14",
+        property: "At most once",
+        stimulus: "Two simultaneous valid submissions for one confirmed ID",
+        expected: "One durable command, no second mutation"
+      },
+      {
+        id: "I15",
+        property: "Fail closed",
+        stimulus: "Mandatory policy lookup fails during read",
+        expected: "503, no forwarding"
+      },
+      {
+        id: "I16",
+        property: "Account isolation",
+        stimulus: "Same PAP session changes from C1 to valid C2 token",
+        expected: "400 session_ended under local policy"
+      },
+      {
+        id: "I17",
+        property: "Independent logout",
+        stimulus: "Browser logout then agent reads with live grant",
+        expected: "Browser challenged, agent Allowed"
+      },
+      {
+        id: "I18",
+        property: "Uncertain effects",
+        stimulus: "Commit then lose response, reconcile successful result",
+        expected: "Reconciling then Done, one business effect"
+      },
+      {
+        id: "I19",
+        property: "Approval expiry",
+        stimulus: "Submit at the exact confirmation expiry time",
+        expected: "Cancelled, zero commits"
+      },
+      {
+        id: "I20",
+        property: "Happy path",
+        stimulus: "Agent proposes cancellation, C1 confirms with MFA, fresh retry succeeds",
+        expected: "Waiting then Approved then Checking then Committed then Done"
+      },
+      {
+        id: "I21",
+        property: "No downgrade",
+        stimulus: "Agent supplies invalid proof alongside browser cookie on PAP API",
+        expected: "400 bad_request, no direct fallback"
+      },
+      {
+        id: "I22",
+        property: "Token independence",
+        stimulus: "Close grant during expansion then deliver stale issue event",
+        expected: "Closed, prior authority cannot resume"
+      }
+    ]
+  };
+
+  // src/events.ts
+  var labels = {
+    guest: "Read in browser",
+    login: "Sign in as C1",
+    out: "Log out",
+    badlogin: "Fail login",
+    late: "Late callback",
+    step: "Request step-up",
+    fail: "Fail MFA",
+    mfa: "Complete MFA",
+    public: "Browse products",
+    read: "Read as agent",
+    connect: "Request access",
+    grant: "Grant read",
+    cancel: "Ask to cancel",
+    expand: "Request scope",
+    allow: "Grant cancellation",
+    decline: "Decline consent",
+    approve: "Confirm with MFA",
+    reject: "Reject request",
+    commit: "Submit cancellation",
+    done: "Confirm result",
+    lost: "Lose response",
+    recover: "Reconcile result",
+    drop: "Remove token",
+    restore: "Attach token",
+    refresh: "Refresh token",
+    expire: "Expire token",
+    end: "End PAP session",
+    fresh: "New PAP session",
+    disconnect: "Disconnect",
+    change: "Change details",
+    tick: "Advance 1 min",
+    wait: "Advance 5 min",
+    invalid: "Bad proof",
+    swap: "Switch to C2",
+    other: "Read as C2",
+    security: "Agent security",
+    secure: "Browser security",
+    down: "Policy outage",
+    mix: "Mixed credentials",
+    direct: "Browser cancel",
+    send: "Browser submit",
+    deny: "Refuse connection",
+    version: "Bad version",
+    unknown: "Unknown action",
+    failure: "Service failure",
+    badcode: "Invalid ID token"
+  };
+  var base = "connect grant ";
+  var full = base + "expand allow ";
+  var proposal = full + "cancel ";
+  var ready = proposal + "approve ";
+  var both = "guest login guest public read " + base + "read cancel expand allow cancel approve ";
+  var paths = [
+    both + "commit done",
+    both + "disconnect commit guest",
+    "public read",
+    "guest login guest",
+    "badlogin late",
+    "invalid",
+    base + "read end read fresh read",
+    base + "read drop read",
+    base + "other",
+    base + "cancel expand decline read",
+    base + "expire read refresh read",
+    full + "security",
+    "login secure step fail",
+    ready + "change commit",
+    "login " + ready + "disconnect commit guest",
+    ready + "commit commit done",
+    base + "down",
+    base + "read swap",
+    "login " + base + "out read",
+    ready + "commit lost recover",
+    ready + "wait commit",
+    ready + "commit done",
+    "login " + base + "mix",
+    base + "expand disconnect allow",
+    ""
+  ];
+  function isAction(a) {
+    return typeof a === "string" && Object.hasOwn(labels, a);
+  }
+
+  // src/fixtures.ts
+  var owner = "C1";
+  var other = "C2";
+  var client = "P1";
+  var operation = "cancel-O42-1";
+  var grant = (s) => "grant-" + s.v;
+  var proof = (s) => ({ client, pairwise: "pair-C1", session: "S" + s.sid });
+  var issue = (s, account = owner) => ({
+    account,
+    client,
+    grant: grant(s),
+    version: s.v,
+    expires: s.n + 15,
+    scopes: s.wide ? ["orders:read", "orders:cancel"] : ["orders:read"]
+  });
+
+  // src/engine.ts
+  var rules = new Map(
+    model.machines.flatMap((m) => m.transitions.map((r) => [r.id, r]))
+  );
+  var initial = () => ({
+    A: "New",
+    D: "Evaluate",
+    H: "Out",
+    G: "Absent",
+    T: "None",
+    revision: 0,
+    attempt: 0,
+    login: 0,
+    n: 0,
+    mfa: 0,
+    sid: 1,
+    ended: false,
+    pinned: null,
+    v: 0,
+    wide: false,
+    until: 0,
+    send: false,
+    token: null,
+    binding: null,
+    limit: 0,
+    details: 1,
+    policy: 1,
+    commits: 0,
+    a: "Idle",
+    b: "Idle",
+    subject: "\u2014",
+    ids: [],
+    moves: [],
+    effects: [],
+    event: null,
+    note: "Step through the run or press Play. Both paths use the same order."
+  });
+  function run(s, id) {
+    const row = rules.get(id);
+    const k = id[0], from = s[k];
+    if (!row.sources.some((x) => x === from)) return false;
+    const to = row.target === "=" ? from : row.target;
+    Object.assign(s, { [k]: to });
+    s.ids.push(id);
+    s.moves.push([id, from, to]);
+    s.note = row.effect;
+    s.effects.push({ kind: "transition", rule: id });
+    return true;
+  }
+  var live = (s) => s.G === "Live" || s.G === "Extending";
+  function valid(s, t) {
+    return live(s) && t.client === client && t.expires > s.n && t.version === s.v && t.grant === grant(s);
+  }
+  var invalidate = (s) => {
+    if (s.T === "Waiting" || s.T === "Approved") run(s, "T04");
+  };
+  function human(s, k) {
+    switch (k) {
+      case "login":
+        if (run(s, "H01")) {
+          run(s, "H02");
+          run(s, "H04");
+          s.login++;
+          s.mfa = 0;
+        }
+        break;
+      case "out":
+        if (run(s, "H09") && s.binding?.kind === "direct") invalidate(s);
+        break;
+      case "badlogin":
+        if (run(s, "H01")) run(s, "H03");
+        break;
+      case "badcode":
+        if (run(s, "H01")) {
+          run(s, "H02");
+          run(s, "H05");
+        }
+        break;
+      case "step":
+        run(s, "H06");
+        break;
+      case "mfa":
+        if (run(s, "H07")) s.mfa = s.n + 5;
+        break;
+      case "fail":
+        run(s, "H08");
+        break;
+    }
+  }
+  function delegation(s, k) {
+    const mint = () => {
+      s.token = issue(s);
+      s.send = true;
+      s.until = s.token.expires;
+    };
+    switch (k) {
+      case "connect":
+        if (run(s, s.G === "Closed" ? "G09" : "G01")) s.attempt++;
+        break;
+      case "grant":
+        if (run(s, "G03")) {
+          s.v++;
+          s.wide = false;
+          mint();
+        }
+        break;
+      case "expand":
+        if (run(s, "G04")) s.attempt++;
+        break;
+      case "allow":
+        if (run(s, "G06")) {
+          s.v++;
+          s.wide = true;
+          mint();
+          if (s.binding?.kind === "agent") invalidate(s);
+        }
+        break;
+      case "decline":
+        run(s, "G05");
+        break;
+      case "deny":
+        run(s, "G02");
+        break;
+      case "refresh":
+        if (run(s, "G07")) mint();
+        break;
+      case "disconnect":
+        if (run(s, "G08")) {
+          s.v++;
+          s.wide = false;
+          if (s.binding?.kind === "agent") invalidate(s);
+          s.note = "Grant closed. Browser access is unchanged.";
+        }
+        break;
+      case "drop":
+        s.send = false;
+        s.note = "Token omitted. The PAP session continues.";
+        break;
+      case "restore":
+        if (s.token) {
+          s.send = true;
+          s.note = "Present the stored token.";
+        }
+        break;
+      case "expire":
+        if (s.token) {
+          s.token = { ...s.token, expires: s.n };
+          s.until = s.n;
+          s.note = "Token expired. A live grant still permits refresh.";
+        }
+        break;
+      case "end":
+        s.ended = true;
+        s.note = "Session ended. The grant is independent.";
+        break;
+      case "fresh":
+        s.ended = false;
+        s.sid++;
+        s.pinned = null;
+        s.note = "New PAP session. Existing grant unchanged.";
+        break;
+    }
+  }
+  function actor(s, k, browser) {
+    if (browser) {
+      if (s.H === "In") {
+        run(s, "A01");
+        return { kind: "direct", account: owner, fresh: s.mfa > s.n };
+      }
+      run(s, "A02");
+      return { kind: "guest" };
+    }
+    if (k === "mix" || k === "version") {
+      run(s, k === "mix" ? "A08" : "A03");
+      return null;
+    }
+    run(s, "A04");
+    const p = proof(s), token = k === "swap" || k === "other" ? issue(s, other) : s.send ? s.token : null;
+    if (k === "invalid" || token && token.client !== p.client) {
+      run(s, "A05");
+      return null;
+    }
+    if (s.ended) {
+      run(s, "A06");
+      return null;
+    }
+    if (token && valid(s, token)) {
+      if (s.pinned && s.pinned !== token.account) {
+        s.ended = true;
+        run(s, "A06");
+        return null;
+      }
+      s.pinned = token.account;
+    }
+    run(s, "A07");
+    return { kind: "agent", proof: p, token };
+  }
+  var policy = {
+    read: "orders:read",
+    cancel: "orders:cancel",
+    security: null,
+    products: null,
+    unknown: null
+  };
+  function matches(s, a) {
+    const b = s.binding;
+    if (!b || s.T !== "Approved" || b.expires <= s.n || b.operation !== operation || b.order !== "O42" || b.account !== owner || s.policy !== b.policy || s.details !== b.details)
+      return false;
+    return b.kind === "direct" ? a.kind === "direct" && b.login === s.login : a.kind === "agent" && a.proof.client === b.client && b.version === s.v && b.grant === grant(s);
+  }
+  function decide(s, a, op, available = true) {
+    if (!available) return "D01";
+    if (!Object.hasOwn(policy, op) || op === "unknown" || a.kind === "agent" && op === "security")
+      return "D02";
+    if (a.kind === "agent" && a.token && !valid(s, a.token)) return "D03";
+    if (op === "products") return "D04";
+    if (a.kind === "guest") return "D05";
+    if (a.kind === "agent") {
+      if (!a.token) return "D06";
+      if (a.token.account !== owner) return "D07";
+      const need = policy[op];
+      if (!need || !a.token.scopes.includes(need) || need === "orders:cancel" && !s.wide)
+        return "D08";
+    } else {
+      if (a.account !== owner) return "D07";
+      if (op !== "read" && !a.fresh) return "D09";
+    }
+    if (op === "cancel" && !matches(s, a)) return "D10";
+    return "D11";
+  }
+  var outcomes = {
+    D01: "503 \xB7 Unavailable",
+    D02: "403 \xB7 Denied",
+    D03: "401 \xB7 Invalid token",
+    D04: "200 \xB7 Public",
+    D05: "302 \xB7 Sign in",
+    D06: "401 \xB7 Token needed",
+    D07: "403 \xB7 Wrong owner",
+    D08: "403 \xB7 More scope",
+    D09: "Step up",
+    D10: "202 \xB7 Confirm",
+    D11: "200 \xB7 Allowed"
+  };
+  function request(s, k, op, browser = false) {
+    s.A = "New";
+    s.D = "Evaluate";
+    s.subject = "\u2014";
+    const lane = browser ? "b" : "a", a = actor(s, k, browser);
+    if (!a) {
+      s[lane] = s.note;
+      return;
+    }
+    const d = decide(s, a, op, k !== "down");
+    if (a.kind === "direct") s.subject = a.account;
+    if (a.kind === "agent" && a.token && valid(s, a.token))
+      s.subject = a.token.account;
+    const submit = k === "commit" || k === "send";
+    const checking = submit && matches(s, a) && run(s, "T05");
+    run(s, d);
+    s.effects.push({ kind: "decision", rule: d });
+    s[lane] = outcomes[d];
+    if (op !== "cancel") return;
+    if (checking) {
+      if (d === "D11" && s.commits === 0 && run(s, "T07")) {
+        s.commits++;
+        s.effects.push({ kind: "commit", operation });
+        s[lane] = "Accepted";
+      } else run(s, "T06");
+    } else if (d === "D10") {
+      if (s.commits) {
+        s.note = "Already accepted. No second command sent.";
+        s[lane] = "Duplicate blocked";
+        return;
+      }
+      if (submit || !["None", "Waiting"].includes(s.T)) {
+        s.note = "No matching live approval. Order unchanged.";
+        s[lane] = "No approval";
+        return;
+      }
+      if (s.T === "None" && a.kind !== "guest" && run(s, "T01")) {
+        s.limit = s.n + 5;
+        const common = {
+          account: owner,
+          operation,
+          order: "O42",
+          policy: s.policy,
+          details: s.details,
+          expires: s.limit
+        };
+        s.binding = a.kind === "agent" ? {
+          ...common,
+          kind: "agent",
+          client: a.proof.client,
+          grant: grant(s),
+          version: s.v
+        } : { ...common, kind: "direct", login: s.login };
+      }
+    }
+  }
+  function transaction(s, k) {
+    switch (k) {
+      case "approve":
+        if (s.binding && s.limit > s.n && run(s, "T02")) {
+          s.limit = s.n + 5;
+          s.binding = { ...s.binding, expires: s.limit };
+        }
+        break;
+      case "reject":
+        run(s, "T03");
+        break;
+      case "change":
+        s.details++;
+        invalidate(s);
+        break;
+      case "done":
+        run(s, "T08");
+        break;
+      case "lost":
+        if (run(s, "T09")) s.effects.push({ kind: "reconcile", operation });
+        break;
+      case "recover":
+        run(s, "T10");
+        break;
+      case "failure":
+        run(s, "T11");
+        break;
+      case "tick":
+      case "wait":
+        s.n += k === "tick" ? 1 : 5;
+        s.note = "Clock advanced. Tokens last 15 minutes and approvals last 5.";
+        if (s.limit <= s.n) invalidate(s);
+        break;
+    }
+  }
+  var stamp = (s, type) => ({
+    type,
+    expectedRevision: s.revision,
+    attempt: s.attempt
+  });
+  function transition(previous, event) {
+    const k = event.type;
+    const s = {
+      ...previous,
+      ids: [],
+      moves: [],
+      effects: [],
+      note: "",
+      event: k
+    };
+    if (!isAction(k) || event.expectedRevision !== s.revision || event.attempt !== s.attempt) {
+      s.note = "Stale or invalid event ignored.";
+      return s;
+    }
+    s.revision++;
+    switch (k) {
+      case "guest":
+        request(s, k, "read", true);
+        break;
+      case "secure":
+        request(s, k, "security", true);
+        break;
+      case "send":
+      case "direct":
+        request(s, k, "cancel", true);
+        break;
+      case "public":
+        request(s, k, "products");
+        break;
+      case "security":
+        request(s, k, "security");
+        break;
+      case "unknown":
+        request(s, k, "unknown");
+        break;
+      case "cancel":
+      case "commit":
+        request(s, k, "cancel");
+        break;
+      case "read":
+      case "invalid":
+      case "swap":
+      case "other":
+      case "down":
+      case "mix":
+      case "version":
+        request(s, k, "read");
+        break;
+      case "login":
+      case "badlogin":
+      case "badcode":
+      case "late":
+      case "step":
+      case "mfa":
+      case "fail":
+      case "out":
+        human(s, k);
+        break;
+      case "grant":
+      case "expand":
+      case "allow":
+      case "decline":
+      case "deny":
+      case "refresh":
+      case "disconnect":
+      case "connect":
+      case "drop":
+      case "restore":
+      case "expire":
+      case "end":
+      case "fresh":
+        delegation(s, k);
+        break;
+      case "approve":
+      case "reject":
+      case "change":
+      case "done":
+      case "lost":
+      case "recover":
+      case "failure":
+      case "tick":
+      case "wait":
+        transaction(s, k);
+        break;
+      default:
+        k;
+    }
+    if (!s.note)
+      s.note = "Ignored. This event has no valid transition in the current state.";
+    return s;
+  }
+  var advance = (s, k) => transition(s, stamp(s, k));
+
+  // ui/index.js
+  var byId = new Map(
+    model.machines.flatMap((m) => m.transitions.map((t) => [t.id, t]))
+  );
+  var $ = (id) => document.getElementById(id);
+  var titles = [
+    "Guided \xB7 From sign-in to cancellation",
+    "Guided \xB7 Disconnect before commit",
+    ...model.scenarios.map((c) => c.id + " \xB7 " + c.property),
+    "Sandbox \xB7 Build a journey"
+  ];
+  var events = [];
+  var pos = 0;
+  var scene = 0;
+  var timer;
+  var edits = [];
+  var states = [];
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    $("play").textContent = "\u25B6 Play";
+  }
+  function build() {
+    stop();
+    states = [initial()];
+    for (const e of events) states.push(advance(states.at(-1), e));
+    render();
+  }
+  function load(i) {
+    scene = i;
+    events = paths[i].split(" ").filter(Boolean);
+    pos = 0;
+    edits = [];
+    $("scene").value = i;
+    build();
+  }
+  function seek(n) {
+    stop();
+    pos = Math.max(0, Math.min(events.length, n));
+    render();
+  }
+  function edit(k) {
+    if (events.length >= 500 && k) return;
+    edits.push([events.slice(), pos]);
+    if (k) events.splice(pos++, 0, k);
+    else events.splice(pos);
+    build();
+  }
+  var node = (name, val, cls = "") => '<div class="node ' + cls + '"><span class=tag>' + name + "</span><strong>" + val + "</strong></div>";
+  var kv = (name, v) => "<div class=kv><span>" + name + "</span><b>" + v + "</b></div>";
+  var colour = (x) => /403|400|503|Blocked|Invalid|Cancelled|Rejected|Closed|Failed/.test(x) ? "bad" : /401|302|202|Step up|Waiting|No approval|Reconciling/.test(x) ? "warn" : /Idle|None|Out|Absent/.test(x) ? "" : "active";
+  function render() {
+    const s = states[pos], c = model.scenarios[scene - 2], live2 = ["Live", "Extending"].includes(s.G);
+    $("count").textContent = "Step " + pos + " / " + events.length;
+    $("clock").textContent = "T + " + s.n + " min";
+    $("scrub").max = events.length;
+    $("scrub").value = pos;
+    $("scrub").disabled = !events.length;
+    $("back").disabled = !pos;
+    $("next").disabled = $("fork").disabled = pos == events.length;
+    $("play").disabled = !events.length;
+    $("undo").disabled = !edits.length;
+    $("up").textContent = events[pos] ? "Next \xB7 " + labels[events[pos]] : "End of run";
+    const arrow = "<div class=line></div>";
+    function lane(a) {
+      let x = a ? s.a : s.b, y = a ? s.G : s.H;
+      return "<div class=lane><b>" + (a ? "Personal agent" : "Customer") + "</b><small>" + (a ? "P1 \xB7 PAP API" : "C1 \xB7 Browser") + "</small>" + arrow + node(a ? "OAuth grant \xB7 G" : "OIDC session \xB7 H", y, colour(y)) + arrow + node("Latest request", x, colour(x)) + "</div>";
+    }
+    $("graph").innerHTML = "<div class=lanes>" + lane(false) + lane(true) + "</div><div class=shared>" + node(
+      "Order O42 \xB7 Transaction T",
+      (s.T == "Done" ? "Order cancelled" : s.T == "Cancelled" ? "Order open \xB7 Approval void" : s.commits && s.T != "Failed" ? "Order pending" : "Order open") + " \xB7 " + s.commits + " commit" + (s.commits == 1 ? "" : "s"),
+      colour(s.T)
+    ) + "</div>";
+    $("result").innerHTML = "<div class=row><h2>" + (labels[s.event] || "Ready to replay") + "</h2>" + s.ids.map((id) => "<span class=pill>" + id + "</span>").join("") + "</div><p>" + s.note + "</p>" + (s.ids.length ? "<small>" + s.moves.map(
+      ([id, f, t]) => "<span class=move>" + f + " \u2192 <b>" + t + "</b></span>"
+    ).join(" ") + "</small>" : "");
+    $("info").innerHTML = "<span class=tag>Direct access</span>" + kv("Browser account", s.H == "In" ? "C1" : "Signed out") + kv(
+      "Assurance",
+      s.H == "In" ? s.mfa > s.n ? "Fresh MFA" : "Standard" : s.H == "Elevating" ? "Challenge" : "\u2014"
+    ) + "<hr><span class=tag>Delegated access</span>" + kv("PAP session", "S" + s.sid + (s.ended ? " \xB7 Ended" : " \xB7 Available")) + kv("Grant version", s.v ? "v" + s.v + " \xB7 " + s.G : "\u2014") + kv(
+      "Token",
+      !s.send ? "Omitted" : !live2 ? "Revoked" : s.until <= s.n ? "Expired" : "C1 \xB7 " + (s.until - s.n) + " min left"
+    ) + kv(
+      "Scopes",
+      !live2 ? "None" : s.wide ? "orders:read, orders:cancel" : "orders:read"
+    ) + kv(
+      "Approval",
+      s.T == "Approved" ? "Approved \xB7 " + (s.limit - s.n) + " min" : s.T
+    ) + "<hr>" + kv("Last actor \xB7 A", s.A) + kv("Requested account", s.subject || "\u2014") + kv("Decision \xB7 D", s.A == "Rejected" ? "Skipped" : s.D);
+    $("log").innerHTML = ["Start", ...events.map((e) => labels[e])].map(
+      (v, i) => '<button data-i="' + i + '" class="' + (i == pos ? "now" : "") + '"><small>' + String(i).padStart(2, "0") + "  " + states[i].ids.join(" ") + "</small>" + v + "</button>"
+    ).join("");
+    $("result").innerHTML += "<hr><div class=tag>Checks at this step</div>" + (s.ids.length ? s.ids.map(
+      (id) => "<p><code>" + id + "</code> &nbsp;" + byId.get(id).guard + "</p>"
+    ).join("") : "<p>Choose an event to inspect the rules it triggers.</p>");
+    const l = $("log"), b = l.children[pos];
+    l.scrollLeft = b.offsetLeft - l.children[0].offsetLeft - l.clientWidth / 2 + 80;
+    $("goal").textContent = c ? "Reference \xB7 " + c.stimulus + ". Expected \u2014 " + c.expected + (scene === 15 ? " (Submissions run sequentially.)" : "") : scene == paths.length - 1 ? "Build a run using the controls above. Branch here removes the remaining steps." : "Try disconnecting immediately after confirmation. Check whether the browser can still read O42.";
+    $("rules").innerHTML = model.machines.map(
+      (m) => "<h2 class=pad>" + m.id + " \xB7 " + m.name + "</h2><table><tr><th>Rule</th><th>From</th><th>Event</th><th>Guard</th><th>To</th><th>Effect</th></tr>" + m.transitions.map(
+        (t) => '<tr class="' + (s.ids.includes(t.id) ? "focus" : "") + '">' + [
+          t.id,
+          t.sources.join(" / "),
+          t.event,
+          t.guard,
+          t.target,
+          t.effect
+        ].map((x) => "<td>" + x + "</td>").join("") + "</tr>"
+      ).join("") + "</table>"
+    ).join("");
+  }
+  $("scene").innerHTML = titles.map((x, i) => '<option value="' + i + '">' + x + "</option>").join("");
+  $("scene").onchange = (e) => load(+e.target.value);
+  $("event").innerHTML = Object.entries(labels).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("");
+  $("actions").innerHTML = [
+    "disconnect",
+    "drop",
+    "expire",
+    "tick",
+    "guest",
+    "read"
+  ].map((k) => '<button data-k="' + k + '">' + labels[k] + "</button>").join("");
+  $("actions").onclick = (e) => {
+    if (e.target.dataset.k) edit(e.target.dataset.k);
+  };
+  $("apply").onclick = () => edit($("event").value);
+  $("fork").onclick = () => edit();
+  $("undo").onclick = () => {
+    [events, pos] = edits.pop();
+    build();
+  };
+  $("log").onclick = (e) => {
+    let el = e.target.closest("button");
+    if (el) seek(+el.dataset.i);
+  };
+  $("scrub").oninput = (e) => seek(+e.target.value);
+  $("reset").onclick = () => load(scene);
+  $("next").onclick = () => seek(pos + 1);
+  $("back").onclick = () => seek(pos - 1);
+  $("play").onclick = () => {
+    if (timer) return stop();
+    if (pos == events.length) pos = 0;
+    $("play").textContent = "\u2161 Pause";
+    render();
+    timer = setInterval(() => {
+      pos++;
+      if (pos >= events.length) stop();
+      render();
+    }, 1450);
+  };
+  $("ex").onclick = () => {
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob(
+        [
+          JSON.stringify(
+            {
+              format: "access-0.3",
+              scene,
+              events,
+              pos,
+              trace: states.slice(0, pos + 1)
+            },
+            null,
+            2
+          )
+        ],
+        { type: "application/json" }
+      )
+    );
+    a.download = "access-run.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
+  };
+  $("im").onclick = () => $("file").click();
+  $("file").onchange = async (e) => {
+    try {
+      let f = e.target.files[0];
+      if (!f || f.size > 2e6) throw Error();
+      let o = JSON.parse(await f.text());
+      if (!["access-0.1", "access-0.3"].includes(o.format) || !Number.isInteger(o.scene) || !paths[o.scene] && o.scene !== paths.length - 1 || !Array.isArray(o.events) || o.events.length > 500 || !o.events.every((k) => isAction(k)) || !Number.isInteger(o.pos) || o.pos < 0 || o.pos > o.events.length)
+        throw Error();
+      events = o.events;
+      scene = o.scene;
+      pos = o.pos;
+      edits = [];
+      $("scene").value = scene;
+      $("message").textContent = "";
+      build();
+    } catch {
+      $("message").textContent = "Choose a valid simulator JSON log with up to 500 events.";
+    }
+    e.target.value = "";
+  };
+  load(0);
+})();
+
+  </script>
+</html>

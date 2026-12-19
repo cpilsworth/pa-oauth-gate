@@ -1,0 +1,349 @@
+import { model } from "../src/catalogue";
+import { labels, paths, isAction } from "../src/events";
+import { initial, advance } from "../src/engine";
+const byId = new Map(
+  model.machines.flatMap((m) => m.transitions.map((t) => [t.id, t])),
+);
+const $ = (id) => document.getElementById(id);
+const titles = [
+  "Guided · From sign-in to cancellation",
+  "Guided · Disconnect before commit",
+  ...model.scenarios.map((c) => c.id + " · " + c.property),
+  "Sandbox · Build a journey",
+];
+let events = [],
+  pos = 0,
+  scene = 0,
+  timer,
+  edits = [],
+  states = [];
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  $("play").textContent = "▶ Play";
+}
+function build() {
+  stop();
+  states = [initial()];
+  for (const e of events) states.push(advance(states.at(-1), e));
+  render();
+}
+function load(i) {
+  scene = i;
+  events = paths[i].split(" ").filter(Boolean);
+  pos = 0;
+  edits = [];
+  $("scene").value = i;
+  build();
+}
+function seek(n) {
+  stop();
+  pos = Math.max(0, Math.min(events.length, n));
+  render();
+}
+function edit(k) {
+  if (events.length >= 500 && k) return;
+  edits.push([events.slice(), pos]);
+  if (k) events.splice(pos++, 0, k);
+  else events.splice(pos);
+  build();
+}
+const node = (name, val, cls = "") =>
+  '<div class="node ' +
+  cls +
+  '"><span class=tag>' +
+  name +
+  "</span><strong>" +
+  val +
+  "</strong></div>";
+const kv = (name, v) =>
+  "<div class=kv><span>" + name + "</span><b>" + v + "</b></div>";
+const colour = (x) =>
+  /403|400|503|Blocked|Invalid|Cancelled|Rejected|Closed|Failed/.test(x)
+    ? "bad"
+    : /401|302|202|Step up|Waiting|No approval|Reconciling/.test(x)
+      ? "warn"
+      : /Idle|None|Out|Absent/.test(x)
+        ? ""
+        : "active";
+function render() {
+  const s = states[pos],
+    c = model.scenarios[scene - 2],
+    live = ["Live", "Extending"].includes(s.G);
+  $("count").textContent = "Step " + pos + " / " + events.length;
+  $("clock").textContent = "T + " + s.n + " min";
+  $("scrub").max = events.length;
+  $("scrub").value = pos;
+  $("scrub").disabled = !events.length;
+  $("back").disabled = !pos;
+  $("next").disabled = $("fork").disabled = pos == events.length;
+  $("play").disabled = !events.length;
+  $("undo").disabled = !edits.length;
+  $("up").textContent = events[pos]
+    ? "Next · " + labels[events[pos]]
+    : "End of run";
+  const arrow = "<div class=line></div>";
+  function lane(a) {
+    let x = a ? s.a : s.b,
+      y = a ? s.G : s.H;
+    return (
+      "<div class=lane><b>" +
+      (a ? "Personal agent" : "Customer") +
+      "</b><small>" +
+      (a ? "P1 · PAP API" : "C1 · Browser") +
+      "</small>" +
+      arrow +
+      node(a ? "OAuth grant · G" : "OIDC session · H", y, colour(y)) +
+      arrow +
+      node("Latest request", x, colour(x)) +
+      "</div>"
+    );
+  }
+  $("graph").innerHTML =
+    "<div class=lanes>" +
+    lane(false) +
+    lane(true) +
+    "</div><div class=shared>" +
+    node(
+      "Order O42 · Transaction T",
+      (s.T == "Done"
+        ? "Order cancelled"
+        : s.T == "Cancelled"
+          ? "Order open · Approval void"
+          : s.commits && s.T != "Failed"
+            ? "Order pending"
+            : "Order open") +
+        " · " +
+        s.commits +
+        " commit" +
+        (s.commits == 1 ? "" : "s"),
+      colour(s.T),
+    ) +
+    "</div>";
+  $("result").innerHTML =
+    "<div class=row><h2>" +
+    (labels[s.event] || "Ready to replay") +
+    "</h2>" +
+    s.ids.map((id) => "<span class=pill>" + id + "</span>").join("") +
+    "</div><p>" +
+    s.note +
+    "</p>" +
+    (s.ids.length
+      ? "<small>" +
+        s.moves
+          .map(
+            ([id, f, t]) =>
+              "<span class=move>" + f + " → <b>" + t + "</b></span>",
+          )
+          .join(" ") +
+        "</small>"
+      : "");
+  $("info").innerHTML =
+    "<span class=tag>Direct access</span>" +
+    kv("Browser account", s.H == "In" ? "C1" : "Signed out") +
+    kv(
+      "Assurance",
+      s.H == "In"
+        ? s.mfa > s.n
+          ? "Fresh MFA"
+          : "Standard"
+        : s.H == "Elevating"
+          ? "Challenge"
+          : "—",
+    ) +
+    "<hr><span class=tag>Delegated access</span>" +
+    kv("PAP session", "S" + s.sid + (s.ended ? " · Ended" : " · Available")) +
+    kv("Grant version", s.v ? "v" + s.v + " · " + s.G : "—") +
+    kv(
+      "Token",
+      !s.send
+        ? "Omitted"
+        : !live
+          ? "Revoked"
+          : s.until <= s.n
+            ? "Expired"
+            : "C1 · " + (s.until - s.n) + " min left",
+    ) +
+    kv(
+      "Scopes",
+      !live ? "None" : s.wide ? "orders:read, orders:cancel" : "orders:read",
+    ) +
+    kv(
+      "Approval",
+      s.T == "Approved" ? "Approved · " + (s.limit - s.n) + " min" : s.T,
+    ) +
+    "<hr>" +
+    kv("Last actor · A", s.A) +
+    kv("Requested account", s.subject || "—") +
+    kv("Decision · D", s.A == "Rejected" ? "Skipped" : s.D);
+  $("log").innerHTML = ["Start", ...events.map((e) => labels[e])]
+    .map(
+      (v, i) =>
+        '<button data-i="' +
+        i +
+        '" class="' +
+        (i == pos ? "now" : "") +
+        '"><small>' +
+        String(i).padStart(2, "0") +
+        "  " +
+        states[i].ids.join(" ") +
+        "</small>" +
+        v +
+        "</button>",
+    )
+    .join("");
+  $("result").innerHTML +=
+    "<hr><div class=tag>Checks at this step</div>" +
+    (s.ids.length
+      ? s.ids
+          .map(
+            (id) =>
+              "<p><code>" + id + "</code> &nbsp;" + byId.get(id).guard + "</p>",
+          )
+          .join("")
+      : "<p>Choose an event to inspect the rules it triggers.</p>");
+  const l = $("log"),
+    b = l.children[pos];
+  l.scrollLeft =
+    b.offsetLeft - l.children[0].offsetLeft - l.clientWidth / 2 + 80;
+  $("goal").textContent = c
+    ? "Reference · " +
+      c.stimulus +
+      ". Expected — " +
+      c.expected +
+      (scene === 15 ? " (Submissions run sequentially.)" : "")
+    : scene == paths.length - 1
+      ? "Build a run using the controls above. Branch here removes the remaining steps."
+      : "Try disconnecting immediately after confirmation. Check whether the browser can still read O42.";
+  $("rules").innerHTML = model.machines
+    .map(
+      (m) =>
+        "<h2 class=pad>" +
+        m.id +
+        " · " +
+        m.name +
+        "</h2><table><tr><th>Rule</th><th>From</th><th>Event</th><th>Guard</th><th>To</th><th>Effect</th></tr>" +
+        m.transitions
+          .map(
+            (t) =>
+              '<tr class="' +
+              (s.ids.includes(t.id) ? "focus" : "") +
+              '">' +
+              [
+                t.id,
+                t.sources.join(" / "),
+                t.event,
+                t.guard,
+                t.target,
+                t.effect,
+              ]
+                .map((x) => "<td>" + x + "</td>")
+                .join("") +
+              "</tr>",
+          )
+          .join("") +
+        "</table>",
+    )
+    .join("");
+}
+$("scene").innerHTML = titles
+  .map((x, i) => '<option value="' + i + '">' + x + "</option>")
+  .join("");
+$("scene").onchange = (e) => load(+e.target.value);
+$("event").innerHTML = Object.entries(labels)
+  .map(([k, v]) => '<option value="' + k + '">' + v + "</option>")
+  .join("");
+$("actions").innerHTML = [
+  "disconnect",
+  "drop",
+  "expire",
+  "tick",
+  "guest",
+  "read",
+]
+  .map((k) => '<button data-k="' + k + '">' + labels[k] + "</button>")
+  .join("");
+$("actions").onclick = (e) => {
+  if (e.target.dataset.k) edit(e.target.dataset.k);
+};
+$("apply").onclick = () => edit($("event").value);
+$("fork").onclick = () => edit();
+$("undo").onclick = () => {
+  [events, pos] = edits.pop();
+  build();
+};
+$("log").onclick = (e) => {
+  let el = e.target.closest("button");
+  if (el) seek(+el.dataset.i);
+};
+$("scrub").oninput = (e) => seek(+e.target.value);
+$("reset").onclick = () => load(scene);
+$("next").onclick = () => seek(pos + 1);
+$("back").onclick = () => seek(pos - 1);
+$("play").onclick = () => {
+  if (timer) return stop();
+  if (pos == events.length) pos = 0;
+  $("play").textContent = "Ⅱ Pause";
+  render();
+  timer = setInterval(() => {
+    pos++;
+    if (pos >= events.length) stop();
+    render();
+  }, 1450);
+};
+$("ex").onclick = () => {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob(
+      [
+        JSON.stringify(
+          {
+            format: "access-0.3",
+            scene,
+            events,
+            pos,
+            trace: states.slice(0, pos + 1),
+          },
+          null,
+          2,
+        ),
+      ],
+      { type: "application/json" },
+    ),
+  );
+  a.download = "access-run.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("im").onclick = () => $("file").click();
+$("file").onchange = async (e) => {
+  try {
+    let f = e.target.files[0];
+    if (!f || f.size > 2000000) throw Error();
+    let o = JSON.parse(await f.text());
+    if (
+      !["access-0.1", "access-0.3"].includes(o.format) ||
+      !Number.isInteger(o.scene) ||
+      (!paths[o.scene] && o.scene !== paths.length - 1) ||
+      !Array.isArray(o.events) ||
+      o.events.length > 500 ||
+      !o.events.every((k) => isAction(k)) ||
+      !Number.isInteger(o.pos) ||
+      o.pos < 0 ||
+      o.pos > o.events.length
+    )
+      throw Error();
+    events = o.events;
+    scene = o.scene;
+    pos = o.pos;
+    edits = [];
+    $("scene").value = scene;
+    $("message").textContent = "";
+    build();
+  } catch {
+    $("message").textContent =
+      "Choose a valid simulator JSON log with up to 500 events.";
+  }
+  e.target.value = "";
+};
+load(0);

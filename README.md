@@ -1,0 +1,47 @@
+# Personal Agent OAuth Gate
+
+This project models how a company can serve customers directly through OpenID Connect and delegate scoped access to personal agents through OAuth and the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec). [View the five state machines](docs/diagrams.md) or download the [standalone simulator](dist/Delegated-Access-TS.html).
+
+## Phase 3 · Executable specification
+
+A deterministic TypeScript reference model for direct and agent access to order O42. The offline simulator runs the same engine as the tests. Open **dist/Delegated-Access-TS.html** in a browser. Go to step 13 of the first run, select **Disconnect**, then **Step**. The old token fails, no cancellation commits, and **Read in browser** still succeeds.
+
+## Rebuild and verify
+
+Use Node.js 24 and npm. The lockfile pins the build and test dependencies.
+
+```sh
+npm ci
+npm run verify
+SEED=421019 npm test
+```
+
+The optional browser smoke check uses Python Playwright with its installed Chromium or the executable given by CHROMIUM. Run `python3 scripts/browser.py` from this directory after building.
+
+## Design
+
+- **src/catalogue.ts** describes the five machines, their 48 rules and 22 scenario requirements. State and rule unions derive from the literal catalogue. Edit the catalogue and guard implementation together. Regenerate JSON, diagrams and the browser bundle with `npm run build`.
+- **src/domain.ts** distinguishes the company account, PAP pairwise reference, client, session, grant and operation. The authenticated actor is a discriminated union. Branded evidence is a compile-time boundary only.
+- **src/engine.ts** implements the guards, state changes and typed effects. The exported target helper checks literal source/rule pairs. Dynamic dispatch checks row membership at runtime. State changes operate on a fresh draft. No ambient time, I/O or random input enters the reducer.
+- **src/events.ts** holds the simulator vocabulary and scripts. **src/fixtures.ts** supplies synthetic proofs and tokens. **ui/** contains a JavaScript view and HTML shell. It imports the TypeScript model and has no second decision engine.
+- **dist/model.json** and **docs/diagrams.md** are generated. The diagrams label edges with catalogue IDs. Consult the matching JSON entry for each condition.
+- **test/types.ts** checks five rejected programmes with @ts-expect-error. **test/engine.test.ts** checks expected transition subsequences and outcomes, rule witnesses, stale completions, approval binding, scope intersection and generated properties. fast-check prints the seed, shrink path and counterexample on failure. Preserve the seed and pass the failing path to the relevant fc.assert options to reproduce.
+
+## Example
+
+```js
+import { replay, advance, stamp, transition } from './dist/engine.js'
+const approved = replay('connect grant expand allow cancel approve')
+const request = stamp(approved, 'commit')
+const closed = advance(approved, 'disconnect')
+const stale = transition(closed, request) // no new effects
+const retry = advance(closed, 'commit') // D03, zero commits
+```
+
+Use advance for fresh synthetic events. Retain the original stamp across asynchronous work. The revision is deliberately conservative and covers the entire demonstration aggregate. Persist state and any command together with a conditional write in a future adapter. Two independent reducers can both propose an effect against the same old snapshot. Only the winning write may publish it.
+
+## Boundaries
+
+The fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Replay guards, credential validation, identity provider exchanges and authoritative persistence belong to later adapters. Never use the fixture as an authentication service.
+
+Generated tests sample event sequences and serialised races. They do not prove distributed atomicity or protocol conformance. Transition coverage reports which rules ran, independently of source-line coverage. No live account or order is involved.
