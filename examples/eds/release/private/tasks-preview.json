@@ -1,0 +1,35 @@
+{
+  "excluded_tasks": [
+    {
+      "task": "Close an account",
+      "alternative": {
+        "instructions": "The account holder must complete closure personally through account settings.",
+        "references": [
+          {
+            "type": "web",
+            "url": "https://www.shop.example/help/account-closure"
+          }
+        ]
+      }
+    }
+  ],
+  "skill_index": {
+    "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+    "skills": [
+      {
+        "name": "check-order",
+        "description": "Find the current status of a specific order when a customer supplies the order reference.",
+        "type": "skill-md",
+        "url": "https://api.shop.example/poppy/skills/b7a23b14ae8221fea64c01fa54b9be3ccad7cc7663b183d0f3347896e2627be5/check-order/SKILL.md",
+        "digest": "sha256:b7a23b14ae8221fea64c01fa54b9be3ccad7cc7663b183d0f3347896e2627be5"
+      },
+      {
+        "name": "cancel-order",
+        "description": "Check the selected order and request cancellation when the customer wants to stop delivery. Confirmation may be needed.",
+        "type": "skill-md",
+        "url": "https://api.shop.example/poppy/skills/5cae5e1455e5dc11fc07b74a5c76a2ee70977d28a4f2bf985cb7350869f44497/cancel-order/SKILL.md",
+        "digest": "sha256:5cae5e1455e5dc11fc07b74a5c76a2ee70977d28a4f2bf985cb7350869f44497"
+      }
+    ]
+  }
+}

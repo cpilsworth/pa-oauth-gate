@@ -392,3 +392,51 @@ test("agent receives 503 for missing facts and 202 above the service limit", asy
     expect((await handle(await request(path, token))).status).toBe(status);
   }
 });
+
+import { publish } from "../src/publishing/profile";
+import { readFileSync } from "node:fs";
+test("signed task discovery is tokenless, uncached, replay protected and isolated by host", async () => {
+  const { config } = sandbox();
+  const read = (x: string) =>
+    JSON.parse(readFileSync("examples/eds/" + x + ".json", "utf8"));
+  const profile = {
+    ...read("business-profile"),
+    api: origin,
+    name: config.name,
+  };
+  const publication = await publish(
+    profile,
+    read("agent-content"),
+    compile(examples),
+  );
+  const handle = gateway({
+    ...config,
+    publication,
+    accept: memorySessions().accept,
+  });
+  const doc = await (
+    await handle(new Request(profile.site + "/.well-known/poppy.json"))
+  ).json();
+  expect(doc.tasks.endpoint).toBe(origin + "/poppy/tasks");
+  const r = await request("/poppy/tasks");
+  const result = await handle(r);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("cache-control")).toContain("no-store");
+  const body = await result.json();
+  expect(body.skill_index.skills.length).toBe(2);
+  expect(
+    (await handle(new Request(body.skill_index.skills[0].url))).status,
+  ).toBe(200);
+  expect((await handle(r)).status).toBe(400);
+  expect((await handle(new Request(doc.tasks.endpoint))).status).toBe(400);
+  expect(
+    (await handle(await request("/poppy/tasks", await issue()))).status,
+  ).toBe(400);
+  expect(
+    (await handle(new Request(profile.site + "/poppy/tasks"))).status,
+  ).toBe(400);
+  expect((await handle(await request("/accounts/1/balance"))).status).toBe(404);
+  expect(
+    (await handle(await request("/orders/O42", await issue()))).status,
+  ).toBe(200);
+});

@@ -1,0 +1,132 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Northbank Outfitters",
+    "version": "1.0"
+  },
+  "servers": [
+    {
+      "url": "https://api.shop.example"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "oauth": {
+        "type": "openIdConnect",
+        "openIdConnectUrl": "https://issuer.example/.well-known/openid-configuration"
+      }
+    }
+  },
+  "paths": {
+    "/products": {
+      "get": {
+        "operationId": "products",
+        "summary": "Browse products",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "read",
+        "summary": "Read an order",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "orders:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/orders/{orderId}/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "summary": "Request cancellation",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "orders:cancel"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "202": {
+            "description": "Customer approval required"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    }
+  }
+}

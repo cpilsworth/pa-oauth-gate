@@ -2,6 +2,12 @@
 
 This project models how a company can serve customers directly through OpenID Connect and delegate scoped access to personal agents through OAuth and the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec). [View the five state machines](docs/diagrams.md) or download the [standalone simulator](dist/Delegated-Access-TS.html).
 
+## Poppy task and skill publishing with AEM Edge Delivery Services
+
+[Publication guide](docs/poppy-eds.md) · [Business profile](examples/eds/business-profile.json) · [Authoring template](examples/eds/agent-content.csv) · [Task response preview](examples/eds/release/private/tasks-preview.json)
+
+Run `npm ci` and `npm run verify` to build and test the sample release. The retail profile maps editorial content to order lookup and cancellation skills. Account closure is excluded and directs the customer to a help page. The two discovery documents sit alongside EDS. The API gateway verifies the signed task request and serves versioned skill files. No AEM tenant or live business API is required for the example.
+
 ## Phase 4.5 · Business service contracts
 
 [Register a service](docs/service-contracts.md) · [JSON Schema](docs/service.schema.json) · [Examples](examples) · [Compiler](src/services)

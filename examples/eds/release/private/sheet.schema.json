@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    ":type": {
+      "type": "string",
+      "const": "sheet"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "offset": {
+      "type": "number",
+      "const": 0
+    },
+    "data": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f\\u2028\\u2029]+$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f\\u2028\\u2029]+$"
+          },
+          "helpPath": {
+            "type": "string",
+            "pattern": "^\\/[a-zA-Z0-9_-]+(?:\\/[a-zA-Z0-9_-]+)*$"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "helpPath"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    ":type",
+    "total",
+    "offset",
+    "data"
+  ],
+  "additionalProperties": false
+}

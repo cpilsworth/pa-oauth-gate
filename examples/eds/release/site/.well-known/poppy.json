@@ -1,0 +1,24 @@
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "Northbank Outfitters",
+    "domain": "www.shop.example"
+  },
+  "auth": {
+    "issuer": "https://issuer.example",
+    "scopes": {
+      "orders:read": "Read your order",
+      "orders:cancel": "Request cancellation with customer confirmation"
+    }
+  },
+  "apis": [
+    {
+      "type": "openapi",
+      "url": "https://api.shop.example/openapi.json",
+      "description": "Northbank Outfitters operations"
+    }
+  ],
+  "tasks": {
+    "endpoint": "https://api.shop.example/poppy/tasks"
+  }
+}

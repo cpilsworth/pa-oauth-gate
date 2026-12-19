@@ -112,12 +112,12 @@ function signIn(as, id, redirect, p, transport = fetch) {
 
 // src/protocol/discovery.ts
 import * as oauth2 from "oauth4webapi";
-async function discover(origin, issuer, transport = fetch) {
+async function discover(origin2, issuer, transport = fetch) {
   const expected = new URL(issuer);
-  if (new URL(origin).origin !== origin || !origin.startsWith("https://") || expected.protocol !== "https:" || expected.username || expected.password || expected.search || expected.hash)
+  if (new URL(origin2).origin !== origin2 || !origin2.startsWith("https://") || expected.protocol !== "https:" || expected.username || expected.password || expected.search || expected.hash)
     throw Error("Invalid discovery configuration");
   async function read(path) {
-    const r = await transport(origin + "/.well-known/" + path, {
+    const r = await transport(origin2 + "/.well-known/" + path, {
       redirect: "error",
       credentials: "omit"
     });
@@ -125,7 +125,7 @@ async function discover(origin, issuer, transport = fetch) {
     return r.json();
   }
   const doc = await read("poppy.json"), resource = await read("oauth-protected-resource");
-  if (doc?.organization?.domain !== new URL(origin).host || doc.protocol_version !== "1.0" || doc.auth?.disabled === true || resource?.resource !== origin || !Array.isArray(resource.authorization_servers) || !resource.authorization_servers.includes(issuer) || doc.auth?.issuer !== issuer && (resource.authorization_servers.length !== 1 || doc.auth?.issuer !== void 0))
+  if (doc?.organization?.domain !== new URL(origin2).host || doc.protocol_version !== "1.0" || doc.auth?.disabled === true || resource?.resource !== origin2 || !Array.isArray(resource.authorization_servers) || !resource.authorization_servers.includes(issuer) || doc.auth?.issuer !== issuer && (resource.authorization_servers.length !== 1 || doc.auth?.issuer !== void 0))
     throw Error("Unexpected company metadata");
   const response = await oauth2.discoveryRequest(expected, {
     algorithm: "oauth2",
@@ -137,28 +137,21 @@ async function discover(origin, issuer, transport = fetch) {
     })
   });
   const as = await oauth2.processDiscoveryResponse(expected, response);
-  if (as.issuer !== issuer || !Array.isArray(as.protected_resources) || !as.protected_resources.includes(origin) || !as.grant_types_supported?.includes("refresh_token") || !as.grant_types_supported.includes("authorization_code"))
+  if (as.issuer !== issuer || !Array.isArray(as.protected_resources) || !as.protected_resources.includes(origin2) || !as.grant_types_supported?.includes("refresh_token") || !as.grant_types_supported.includes("authorization_code"))
     throw Error("Issuer does not cover resource");
-  for (const endpoint of [
+  for (const endpoint2 of [
     as.authorization_endpoint,
     as.token_endpoint,
     as.revocation_endpoint
   ]) {
-    if (!endpoint || new URL(endpoint).origin !== expected.origin)
+    if (!endpoint2 || new URL(endpoint2).origin !== expected.origin)
       throw Error("Unsupported endpoint");
   }
   return as;
 }
 
-// src/protocol/resource.ts
-import {
-  base64url,
-  calculateJwkThumbprint,
-  createLocalJWKSet,
-  decodeProtectedHeader,
-  importJWK,
-  jwtVerify
-} from "jose";
+// src/publishing/profile.ts
+import { z as z2 } from "zod";
 
 // src/services/contract.ts
 import { z } from "zod";
@@ -325,7 +318,7 @@ function compile(inputs) {
     }
     return void 0;
   }
-  function documents(origin, issuer, name2) {
+  function documents(origin2, issuer, name2) {
     const paths = {};
     for (const { op, parts } of routes) {
       if (op.agent.access === "prohibited") continue;
@@ -355,25 +348,25 @@ function compile(inputs) {
     return {
       "/.well-known/poppy.json": {
         protocol_version: "1.0",
-        organization: { name: name2, domain: new URL(origin).host },
+        organization: { name: name2, domain: new URL(origin2).host },
         auth: { issuer, scopes },
         apis: Object.keys(paths).length ? [
           {
             type: "openapi",
-            url: origin + "/openapi.json",
+            url: origin2 + "/openapi.json",
             description: name2 + " operations"
           }
         ] : []
       },
       "/.well-known/oauth-protected-resource": {
-        resource: origin,
+        resource: origin2,
         authorization_servers: [issuer],
         scopes_supported: Object.keys(scopes)
       },
       "/openapi.json": {
         openapi: "3.1.0",
         info: { title: name2, version: "1.0" },
-        servers: [{ url: origin }],
+        servers: [{ url: origin2 }],
         components: {
           securitySchemes: {
             oauth: {
@@ -388,6 +381,212 @@ function compile(inputs) {
   }
   return { services, scopes: Object.freeze(scopes), match, documents };
 }
+
+// src/publishing/profile.ts
+var text = z2.string().trim().min(1).max(500).regex(/^[^<>\x00-\x1f\x7f\u2028\u2029]+$/);
+var slug = z2.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+var origin = z2.string().regex(/^https:\/\/[a-z0-9.-]+(?::\d+)?$/);
+var ref = z2.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z][a-zA-Z0-9_-]*$/);
+var profileSchema = z2.strictObject({
+  name: text,
+  site: origin,
+  api: origin,
+  issuer: z2.string().url(),
+  locale: z2.string().regex(/^[a-z]{2}(?:-[A-Z]{2})?$/),
+  services: z2.array(z2.string().min(1)).min(1),
+  journeys: z2.array(
+    z2.discriminatedUnion("kind", [
+      z2.strictObject({
+        kind: z2.literal("skill"),
+        id: slug,
+        steps: z2.array(ref).min(1)
+      }),
+      z2.strictObject({
+        kind: z2.literal("excluded"),
+        id: slug,
+        alternativeOperation: ref.optional()
+      })
+    ])
+  ).min(1)
+});
+var row = z2.strictObject({
+  id: slug,
+  title: text.max(120),
+  description: text,
+  helpPath: z2.string().regex(/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/)
+});
+var sheetSchema = z2.object({
+  ":type": z2.literal("sheet"),
+  total: z2.int().nonnegative(),
+  offset: z2.literal(0),
+  data: z2.array(row)
+});
+var schemas = () => ({
+  profile: z2.toJSONSchema(profileSchema),
+  sheet: z2.toJSONSchema(sheetSchema)
+});
+var endpoint = "/poppy/tasks";
+var prefix = "/poppy/skills/";
+var indexSchema = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
+function freeze2(x) {
+  if (x && typeof x === "object" && !Object.isFrozen(x)) {
+    Object.values(x).forEach(freeze2);
+    Object.freeze(x);
+  }
+  return x;
+}
+async function publish(input, content, catalogue) {
+  const p = profileSchema.parse(input), sheet = sheetSchema.parse(content);
+  const issuer = new URL(p.issuer);
+  if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.search || issuer.hash || [p.site, p.api].some((x) => new URL(x).origin !== x))
+    throw Error("Invalid origin or issuer");
+  const selected = catalogue.services.filter((s) => p.services.includes(s.id));
+  if (selected.length !== p.services.length)
+    throw Error("Missing or repeated service");
+  const registry = compile(selected);
+  for (const s of selected)
+    for (const op of s.operations) {
+      const first = op.path.split("/")[1];
+      if (first === "poppy" || first.startsWith("{"))
+        throw Error("Reserved publishing route");
+    }
+  const rows = new Map(sheet.data.map((r) => [r.id, r]));
+  if (sheet.total !== sheet.data.length || rows.size !== sheet.total || rows.size !== p.journeys.length || new Set(p.journeys.map((j) => j.id)).size !== p.journeys.length)
+    throw Error("Incomplete sheet or duplicate ID");
+  const docs = registry.documents(p.api, p.issuer, p.name);
+  const apiUrl = p.api + "/openapi.json";
+  const resolve = (key) => {
+    const [service, id] = key.split(".");
+    const op = selected.find((x) => x.id === service)?.operations.find((x) => x.id === id);
+    if (!op || op.agent.access === "prohibited")
+      throw Error("Unpublished operation " + key);
+    return op;
+  };
+  const skills = [], excluded_tasks = [], files = {};
+  const mapping = [];
+  for (const journey of p.journeys) {
+    const copy = rows.get(journey.id);
+    if (!copy) throw Error("Missing content for " + journey.id);
+    const help = p.site + copy.helpPath;
+    if (journey.kind === "excluded") {
+      const references = [{ type: "web", url: help }];
+      if (journey.alternativeOperation)
+        references.push({
+          type: "openapi",
+          url: apiUrl,
+          operation_id: resolve(journey.alternativeOperation).id
+        });
+      excluded_tasks.push({
+        task: copy.title,
+        alternative: { instructions: copy.description, references }
+      });
+      mapping.push({ id: copy.id, kind: journey.kind, help });
+      continue;
+    }
+    const operations2 = journey.steps.map(resolve);
+    const steps = operations2.map((op, i) => {
+      const scopes = required(op);
+      return i + 1 + ". Use `" + op.id + "` (" + op.method + " " + op.path + "). " + (scopes.length ? "Request " + scopes.map((x) => "`" + x + "`").join(" and ") + " only when needed." : "No account scope is needed.") + ("approval" in op.agent ? " If the company requests customer confirmation, pause and let the customer confirm directly." : "");
+    });
+    const body = [
+      "---",
+      "name: " + JSON.stringify(copy.id),
+      "description: " + JSON.stringify(copy.description),
+      "---",
+      "",
+      "# " + copy.title,
+      "",
+      "Use only for the customer\u2019s requested task. Confirm the target resource before requesting a change. Use the operation definitions in " + apiUrl + ".",
+      "",
+      ...steps,
+      "",
+      "A 202 response means the request is pending. Never report it as completed. Respect a refusal and stop if authority is unavailable. Direct the customer to " + help + " for help.",
+      ""
+    ].join("\n");
+    const hash = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))
+      ),
+      (x) => x.toString(16).padStart(2, "0")
+    ).join("");
+    const path = prefix + hash + "/" + copy.id + "/SKILL.md";
+    files[path] = body;
+    skills.push({
+      name: copy.id,
+      description: copy.description,
+      type: "skill-md",
+      url: p.api + path,
+      digest: "sha256:" + hash
+    });
+    mapping.push({
+      id: copy.id,
+      kind: journey.kind,
+      help,
+      operations: journey.steps,
+      scopes: [...new Set(operations2.flatMap(required))]
+    });
+  }
+  const poppy = {
+    ...docs["/.well-known/poppy.json"],
+    organization: { name: p.name, domain: new URL(p.site).host },
+    tasks: { endpoint: p.api + endpoint }
+  };
+  const siteDocs = {
+    "/.well-known/poppy.json": poppy,
+    "/.well-known/oauth-protected-resource": {
+      ...docs["/.well-known/oauth-protected-resource"],
+      resource: p.site
+    }
+  };
+  const tasks = {
+    excluded_tasks,
+    ...skills.length ? { skill_index: { $schema: indexSchema, skills } } : {}
+  };
+  return freeze2({
+    profile: p,
+    registry,
+    siteDocs,
+    tasks,
+    files,
+    mapping,
+    apiDocs: {
+      "/openapi.json": docs["/openapi.json"],
+      "/.well-known/oauth-protected-resource": docs["/.well-known/oauth-protected-resource"]
+    }
+  });
+}
+function publicationResponse(pub, request) {
+  const { origin: origin2, pathname } = new URL(request.url);
+  let body, markdown = false;
+  if (origin2 === pub.profile.site && Object.hasOwn(pub.siteDocs, pathname))
+    body = JSON.stringify(pub.siteDocs[pathname]);
+  else if (origin2 === pub.profile.api && pathname.startsWith(prefix)) {
+    body = pub.files[pathname];
+    markdown = true;
+    if (!body) return new Response(null, { status: 404 });
+  } else if (origin2 === pub.profile.api && Object.hasOwn(pub.apiDocs, pathname))
+    body = JSON.stringify(pub.apiDocs[pathname]);
+  else return null;
+  if (!["GET", "HEAD"].includes(request.method))
+    return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  return new Response(request.method === "HEAD" ? null : body, {
+    headers: {
+      "content-type": markdown ? "text/markdown; charset=utf-8" : "application/json",
+      "cache-control": markdown ? "public, max-age=86400, immutable, no-transform" : "public, max-age=60",
+      "x-content-type-options": "nosniff"
+    }
+  });
+}
+
+// src/protocol/resource.ts
+import {
+  base64url,
+  calculateJwkThumbprint,
+  createLocalJWKSet,
+  decodeProtectedHeader,
+  importJWK,
+  jwtVerify
+} from "jose";
 
 // src/services/examples.ts
 var approval2 = { assurance: "mfa", expiresIn: 300, singleUse: true };
@@ -514,7 +713,10 @@ function requireText(x) {
 function gateway(c) {
   if (new URL(c.origin).origin !== c.origin || !c.origin.startsWith("https://") || new URL(c.client).protocol !== "https:" || new URL(c.issuer).protocol !== "https:")
     throw Error("Invalid origins");
-  const registry = c.registry ?? compile([retail]);
+  const pub = c.publication;
+  if (pub && (c.registry || c.origin !== pub.profile.api || c.name !== pub.profile.name || c.issuer !== pub.profile.issuer))
+    throw Error("Publication and gateway configuration differ");
+  const registry = pub?.registry ?? c.registry ?? compile([retail]);
   const { scopes } = registry;
   const docs = registry.documents(c.origin, c.issuer, c.name);
   const agentKeys = createLocalJWKSet(c.agentKeys), issuerKeys = createLocalJWKSet(c.issuerKeys);
@@ -603,9 +805,29 @@ function gateway(c) {
   }
   return async function handle(req) {
     const url = new URL(req.url);
+    if (pub) {
+      const result = publicationResponse(pub, req);
+      if (result) return result;
+    }
     if (url.origin !== c.origin) return json({ error: "invalid_origin" }, 400);
-    if (req.method === "GET" && Object.hasOwn(docs, url.pathname))
+    if (!pub && req.method === "GET" && Object.hasOwn(docs, url.pathname))
       return json(docs[url.pathname]);
+    if (pub && url.pathname === endpoint) {
+      if (req.method !== "GET")
+        return json({ error: "method_not_allowed" }, 405);
+      if (req.headers.has("authorization") || req.headers.has("cookie"))
+        return json({ error: "invalid_request" }, 400);
+      if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
+        return json({ error: "version_unsupported" }, 400);
+      const session = await verify(req, null).catch(() => null);
+      if (!session) return json({ error: "invalid_session" }, 400);
+      try {
+        const status = await c.accept(session);
+        return status === "ok" ? json(pub.tasks) : json({ error: status }, 400);
+      } catch {
+        return json({ error: "unavailable" }, 503);
+      }
+    }
     const match = registry.match(req.method, url.pathname);
     if (!match || match.operation.agent.access === "prohibited")
       return json({ error: "not_found" }, 404);
@@ -740,8 +962,15 @@ function evaluate(a, op, ctx, available = true) {
 }
 export {
   discover,
+  endpoint,
   evaluate,
   gateway,
   memorySessions,
+  prefix,
+  profileSchema,
+  publicationResponse,
+  publish,
+  schemas,
+  sheetSchema,
   signIn
 };

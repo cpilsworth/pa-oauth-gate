@@ -1,0 +1,4 @@
+id,title,description,helpPath
+check-order,Check an order,Find the current status of a specific order when a customer supplies the order reference.,/help/orders
+cancel-order,Request an order cancellation,Check the selected order and request cancellation when the customer wants to stop delivery. Confirmation may be needed.,/help/cancellations
+close-account,Close an account,The account holder must complete closure personally through account settings.,/help/account-closure

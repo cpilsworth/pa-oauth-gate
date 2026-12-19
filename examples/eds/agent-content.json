@@ -1,0 +1,9 @@
+{
+  ":type": "sheet", "total": 3, "offset": 0, "limit": 3,
+  "columns": ["id","title","description","helpPath"],
+  "data": [
+    {"id":"check-order","title":"Check an order","description":"Find the current status of a specific order when a customer supplies the order reference.","helpPath":"/help/orders"},
+    {"id":"cancel-order","title":"Request an order cancellation","description":"Check the selected order and request cancellation when the customer wants to stop delivery. Confirmation may be needed.","helpPath":"/help/cancellations"},
+    {"id":"close-account","title":"Close an account","description":"The account holder must complete closure personally through account settings.","helpPath":"/help/account-closure"}
+  ]
+}

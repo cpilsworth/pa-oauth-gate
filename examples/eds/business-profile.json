@@ -1,0 +1,13 @@
+{
+  "name": "Northbank Outfitters",
+  "site": "https://www.shop.example",
+  "api": "https://api.shop.example",
+  "issuer": "https://issuer.example",
+  "locale": "en-GB",
+  "services": ["retail"],
+  "journeys": [
+    {"kind":"skill","id":"check-order","steps":["retail.read"]},
+    {"kind":"skill","id":"cancel-order","steps":["retail.read","retail.cancel"]},
+    {"kind":"excluded","id":"close-account"}
+  ]
+}

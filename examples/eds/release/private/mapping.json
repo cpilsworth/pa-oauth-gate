@@ -1,0 +1,31 @@
+[
+  {
+    "id": "check-order",
+    "kind": "skill",
+    "help": "https://www.shop.example/help/orders",
+    "operations": [
+      "retail.read"
+    ],
+    "scopes": [
+      "orders:read"
+    ]
+  },
+  {
+    "id": "cancel-order",
+    "kind": "skill",
+    "help": "https://www.shop.example/help/cancellations",
+    "operations": [
+      "retail.read",
+      "retail.cancel"
+    ],
+    "scopes": [
+      "orders:read",
+      "orders:cancel"
+    ]
+  },
+  {
+    "id": "close-account",
+    "kind": "excluded",
+    "help": "https://www.shop.example/help/account-closure"
+  }
+]

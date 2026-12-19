@@ -1,4 +1,9 @@
 import {
+  publicationResponse,
+  endpoint,
+  type Publication,
+} from "../publishing/profile";
+import {
   base64url,
   calculateJwkThumbprint,
   createLocalJWKSet,
@@ -24,6 +29,7 @@ export interface Config {
   name: string;
   client: string;
   registry?: Registry;
+  publication?: Publication;
   resolve?: (
     match: Match,
     account: UserId,
@@ -59,7 +65,16 @@ export function gateway(c: Config) {
     new URL(c.issuer).protocol !== "https:"
   )
     throw Error("Invalid origins");
-  const registry = c.registry ?? compile([retail]);
+  const pub = c.publication;
+  if (
+    pub &&
+    (c.registry ||
+      c.origin !== pub.profile.api ||
+      c.name !== pub.profile.name ||
+      c.issuer !== pub.profile.issuer)
+  )
+    throw Error("Publication and gateway configuration differ");
+  const registry = pub?.registry ?? c.registry ?? compile([retail]);
   const { scopes } = registry;
   const docs = registry.documents(c.origin, c.issuer, c.name);
   const agentKeys = createLocalJWKSet(c.agentKeys),
@@ -169,9 +184,29 @@ export function gateway(c: Config) {
   }
   return async function handle(req: Request) {
     const url = new URL(req.url);
+    if (pub) {
+      const result = publicationResponse(pub, req);
+      if (result) return result;
+    }
     if (url.origin !== c.origin) return json({ error: "invalid_origin" }, 400);
-    if (req.method === "GET" && Object.hasOwn(docs, url.pathname))
+    if (!pub && req.method === "GET" && Object.hasOwn(docs, url.pathname))
       return json(docs[url.pathname as keyof typeof docs]);
+    if (pub && url.pathname === endpoint) {
+      if (req.method !== "GET")
+        return json({ error: "method_not_allowed" }, 405);
+      if (req.headers.has("authorization") || req.headers.has("cookie"))
+        return json({ error: "invalid_request" }, 400);
+      if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
+        return json({ error: "version_unsupported" }, 400);
+      const session = await verify(req, null).catch(() => null);
+      if (!session) return json({ error: "invalid_session" }, 400);
+      try {
+        const status = await c.accept(session);
+        return status === "ok" ? json(pub.tasks) : json({ error: status }, 400);
+      } catch {
+        return json({ error: "unavailable" }, 503);
+      }
+    }
     const match = registry.match(req.method, url.pathname);
     if (!match || match.operation.agent.access === "prohibited")
       return json({ error: "not_found" }, 404);
