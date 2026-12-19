@@ -19,6 +19,15 @@
   "include": [
     "src",
     "test",
-    "examples/cloudflare/worker.ts"
+    "examples/cloudflare/worker.ts",
+    "ui",
+    "scripts"
+  ],
+  // The conformance suite runs on the Workers runtime and has its own tsconfig
+  // (npm run check). Its two Node-side config files are checked here.
+  "exclude": ["test/gate-conformance"],
+  "files": [
+    "test/gate-conformance/vitest.config.ts",
+    "test/gate-conformance/cloudflare.config.ts"
   ]
 }

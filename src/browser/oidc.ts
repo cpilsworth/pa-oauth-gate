@@ -1,0 +1,215 @@
+import { getDiscovery, verifyIdToken, type Discovery } from "./jwt";
+import { createPkcePair, randomNonce, randomState } from "./pkce";
+import {
+  clearSessionCookie,
+  clearStateCookie,
+  mintSessionCookie,
+  mintStateCookie,
+  readSession,
+  readStateCookie,
+  requireMarker,
+  takeSessionIdToken,
+} from "./session";
+import { timingSafeEqual } from "./encoding";
+import { errorResponse, requestId } from "./http";
+import type { IdTokenClaims, OidcConfig } from "./types";
+import { errorMessage, isRecord } from "./util";
+
+// Cap the outbound IdP token exchange so a hung provider can't pin the request
+// open until the platform's wall-clock limit.
+const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
+
+export class OidcClient {
+  readonly config: OidcConfig;
+
+  constructor(config: OidcConfig) {
+    this.config = config;
+  }
+
+  async startLogin(_req: Request, url: URL): Promise<Response> {
+    const discovery = await getDiscovery(this.config);
+    const state = randomState();
+    const nonce = randomNonce();
+    const pkce = await createPkcePair();
+    const authorize = new URL(discovery.authorization_endpoint);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", this.config.clientId);
+    authorize.searchParams.set("redirect_uri", this.config.redirectUri);
+    authorize.searchParams.set("scope", this.config.scopes);
+    authorize.searchParams.set("state", state);
+    authorize.searchParams.set("nonce", nonce);
+    authorize.searchParams.set("code_challenge", pkce.challenge);
+    authorize.searchParams.set("code_challenge_method", pkce.method);
+    const stateCookie = await mintStateCookie(
+      {
+        state,
+        nonce,
+        verifier: pkce.verifier,
+        returnTo: url.pathname + url.search,
+      },
+      this.config,
+    );
+    return new Response(null, {
+      status: 302,
+      headers: { location: authorize.toString(), "set-cookie": stateCookie },
+    });
+  }
+
+  async handleCallback(req: Request, url: URL): Promise<Response> {
+    const saved = await readStateCookie(req, this.config);
+    if (!saved)
+      return fail(req, 400, "invalid_login", "missing_or_expired_state");
+
+    const returnedState = url.searchParams.get("state") || "";
+    if (!timingSafeEqual(returnedState, saved.state))
+      return fail(req, 400, "invalid_login", "state_mismatch");
+
+    if (!(await requireMarker(this.config)("consume", saved.state, saved.exp)))
+      return fail(req, 400, "invalid_login", "state_replayed");
+
+    const idpError = url.searchParams.get("error");
+    if (idpError)
+      return fail(req, 401, "login_failed", `idp_error:${idpError}`);
+
+    const code = url.searchParams.get("code");
+    if (!code) return fail(req, 400, "invalid_login", "missing_code");
+
+    const discovery = await getDiscovery(this.config);
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: this.config.redirectUri,
+      client_id: this.config.clientId,
+      client_secret: this.config.clientSecret,
+      code_verifier: saved.verifier,
+    });
+    let tokenRes: Response;
+    try {
+      tokenRes = await fetch(discovery.token_endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
+      });
+    } catch (e) {
+      const name = e instanceof Error ? e.name : "unknown";
+      return fail(req, 401, "login_failed", `token_exchange_error:${name}`);
+    }
+    if (!tokenRes.ok)
+      return fail(
+        req,
+        401,
+        "login_failed",
+        `token_exchange_${tokenRes.status}`,
+      );
+
+    const tokens: unknown = await tokenRes.json();
+    const idToken = isRecord(tokens) ? tokens.id_token : undefined;
+    if (!idToken) return fail(req, 401, "login_failed", "no_id_token");
+    if (typeof idToken !== "string")
+      return fail(req, 400, "invalid_token", "malformed JWT");
+    const accessToken = isRecord(tokens) ? tokens.access_token : undefined;
+
+    let claims: IdTokenClaims;
+    try {
+      claims = await verifyIdToken(idToken, this.config, saved.nonce, {
+        code,
+        // Truthy non-strings were coerced to text before hashing; keep that.
+        accessToken: accessToken ? String(accessToken) : undefined,
+      });
+    } catch (e) {
+      return fail(req, 400, "invalid_token", errorMessage(e));
+    }
+
+    const sessionCookie = await mintSessionCookie(claims, this.config, idToken);
+    const headers = new Headers({
+      location: safeReturnTo(saved.returnTo, url.origin),
+    });
+    headers.append("set-cookie", sessionCookie);
+    headers.append("set-cookie", clearStateCookie());
+    return new Response(null, { status: 302, headers });
+  }
+
+  async handleLogout(req: Request, url: URL): Promise<Response> {
+    // RP-initiated logout is state-changing; require POST so a cross-site GET
+    // cannot force a logout (CSRF — H9).
+    if (req.method !== "POST") {
+      return errorResponse(405, "method_not_allowed", {
+        requestId: requestId(req),
+      });
+    }
+    // POST alone isn't enough: a cross-site auto-submitting form still POSTs and
+    // the browser applies our Set-Cookie clears on the resulting navigation. Also
+    // require same-origin intent (H9). A cross-site browser POST always carries an
+    // Origin (and Sec-Fetch-Site) header, so rejecting positive cross-origin
+    // evidence blocks the CSRF vector without breaking non-browser clients.
+    if (!isSameOriginRequest(req, url)) {
+      return errorResponse(403, "forbidden", { requestId: requestId(req) });
+    }
+
+    const session = await readSession(req, this.config);
+    if (session)
+      await requireMarker(this.config)("logout", session.jti, session.exp);
+    // Resolve (and clean up) the server-side id_token kept for id_token_hint (M-3).
+    const idTokenHint = await takeSessionIdToken(session, this.config);
+    const discovery: Partial<Discovery> = await getDiscovery(this.config).catch(
+      () => ({}),
+    );
+    const headers = new Headers();
+    headers.append("set-cookie", clearSessionCookie());
+    headers.append("set-cookie", clearStateCookie());
+    if (discovery.end_session_endpoint) {
+      const logout = new URL(discovery.end_session_endpoint);
+      logout.searchParams.set("client_id", this.config.clientId);
+      logout.searchParams.set("post_logout_redirect_uri", `${url.origin}/`);
+      if (idTokenHint) logout.searchParams.set("id_token_hint", idTokenHint);
+      headers.set("location", logout.toString());
+      return new Response(null, { status: 302, headers });
+    }
+    headers.set("location", "/");
+    return new Response(null, { status: 302, headers });
+  }
+}
+
+function safeReturnTo(returnTo: unknown, origin: string): string {
+  if (typeof returnTo !== "string" || !returnTo.startsWith("/")) return "/";
+  try {
+    const resolved = new URL(returnTo, origin);
+    if (resolved.origin !== origin) return "/"; // catches //evil.com and /\evil.com
+    return resolved.pathname + resolved.search;
+  } catch {
+    return "/";
+  }
+}
+
+/**
+ * Same-origin check for state-changing gate routes (logout). Trusts
+ * `Sec-Fetch-Site` when present; otherwise falls back to comparing `Origin`
+ * against the gate origin. Absent both (non-browser client), allow.
+ */
+function isSameOriginRequest(req: Request, url: URL): boolean {
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite) return fetchSite === "same-origin";
+  const origin = req.headers.get("origin");
+  if (origin) return origin === url.origin;
+  return true;
+}
+
+/** Log the real reason server-side, return a generic body to the caller (H7). */
+function fail(
+  req: Request,
+  status: number,
+  code: string,
+  detail: string,
+): Response {
+  console.warn("callback rejected", { status, code, detail });
+  const res = errorResponse(status, code, {
+    requestId: requestId(req),
+    wwwAuthenticate:
+      status === 401 ? 'Bearer error="invalid_token"' : undefined,
+  });
+  // Burn the login-state cookie on every callback failure so a retry starts a
+  // clean login instead of re-presenting an already-consumed state.
+  res.headers.append("set-cookie", clearStateCookie());
+  return res;
+}

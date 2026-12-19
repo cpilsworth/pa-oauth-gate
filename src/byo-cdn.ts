@@ -1,4 +1,4 @@
-import { normalizePath } from "./browser/path.js";
+import { normalizePath } from "./browser/path";
 import { agentHeaders } from "./channel";
 interface Service {
   fetch(request: Request): Promise<Response>;
