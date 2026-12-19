@@ -2,6 +2,12 @@
 
 This project models how a company can serve customers directly through OpenID Connect and delegate scoped access to personal agents through OAuth and the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec). [View the five state machines](docs/diagrams.md) or download the [standalone simulator](dist/Delegated-Access-TS.html).
 
+## Phase 4 · Protocol sandbox
+
+Run `npm ci` and `npm run verify` with Node 24. For the protocol journeys alone, run `npm run test:protocol`. The tests use ephemeral keys and an in-process test issuer. No account or client secret is needed.
+
+[Protocol integration guide and feature matrix](docs/protocols.md) · [Adapters](src/protocol) · [End-to-end examples](test/protocol.test.ts)
+
 ## Phase 3 · Executable specification
 
 A deterministic TypeScript reference model for direct and agent access to order O42. The offline simulator runs the same engine as the tests. Open **dist/Delegated-Access-TS.html** in a browser. Go to step 13 of the first run, select **Disconnect**, then **Step**. The old token fails, no cancellation commits, and **Read in browser** still succeeds.
@@ -42,6 +48,7 @@ Use advance for fresh synthetic events. Retain the original stamp across asynchr
 
 ## Boundaries
 
-The fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Replay guards, credential validation, identity provider exchanges and authoritative persistence belong to later adapters. Never use the fixture as an authentication service.
+The offline simulator fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Protocol verification runs separately in the Phase 4 sandbox. The application still needs durable storage and real provider configuration. Never use the fixture as an authentication service.
 
 Generated tests sample event sequences and serialised races. They do not prove distributed atomicity or protocol conformance. Transition coverage reports which rules ran, independently of source-line coverage. No live account or order is involved.
+

@@ -1,3 +1,33 @@
+// src/policy.ts
+var policy = {
+  read: "orders:read",
+  cancel: "orders:cancel",
+  security: null,
+  products: null,
+  unknown: null
+};
+function evaluate(a, op, ctx, available = true) {
+  if (!available) return "D01";
+  if (!Object.hasOwn(policy, op) || op === "unknown" || a.kind === "agent" && op === "security")
+    return "D02";
+  if (a.kind === "agent" && a.token && (!ctx.validToken || a.token.client !== a.proof.client))
+    return "D03";
+  if (op === "products") return "D04";
+  if (a.kind === "guest") return "D05";
+  if (a.kind === "agent") {
+    if (!a.token) return "D06";
+    if (a.token.account !== ctx.owner) return "D07";
+    const need = policy[op];
+    if (!need || !a.token.scopes.includes(need) || !ctx.scopes.includes(need))
+      return "D08";
+  } else {
+    if (a.account !== ctx.owner) return "D07";
+    if (op !== "read" && !a.fresh) return "D09";
+  }
+  if (op === "cancel" && !ctx.approved) return "D10";
+  return "D11";
+}
+
 // src/catalogue.ts
 var model = {
   version: "0.3",
@@ -869,13 +899,6 @@ function actor(s, k, browser) {
   run(s, "A07");
   return { kind: "agent", proof: p, token };
 }
-var policy = {
-  read: "orders:read",
-  cancel: "orders:cancel",
-  security: null,
-  products: null,
-  unknown: null
-};
 function matches(s, a) {
   const b = s.binding;
   if (!b || s.T !== "Approved" || b.expires <= s.n || b.operation !== operation || b.order !== "O42" || b.account !== owner || s.policy !== b.policy || s.details !== b.details)
@@ -883,24 +906,17 @@ function matches(s, a) {
   return b.kind === "direct" ? a.kind === "direct" && b.login === s.login : a.kind === "agent" && a.proof.client === b.client && b.version === s.v && b.grant === grant(s);
 }
 function decide(s, a, op, available = true) {
-  if (!available) return "D01";
-  if (!Object.hasOwn(policy, op) || op === "unknown" || a.kind === "agent" && op === "security")
-    return "D02";
-  if (a.kind === "agent" && a.token && !valid(s, a.token)) return "D03";
-  if (op === "products") return "D04";
-  if (a.kind === "guest") return "D05";
-  if (a.kind === "agent") {
-    if (!a.token) return "D06";
-    if (a.token.account !== owner) return "D07";
-    const need = policy[op];
-    if (!need || !a.token.scopes.includes(need) || need === "orders:cancel" && !s.wide)
-      return "D08";
-  } else {
-    if (a.account !== owner) return "D07";
-    if (op !== "read" && !a.fresh) return "D09";
-  }
-  if (op === "cancel" && !matches(s, a)) return "D10";
-  return "D11";
+  return evaluate(
+    a,
+    op,
+    {
+      owner,
+      validToken: a.kind === "agent" && !!a.token && valid(s, a.token),
+      scopes: s.wide ? ["orders:read", "orders:cancel"] : ["orders:read"],
+      approved: matches(s, a)
+    },
+    available
+  );
 }
 var outcomes = {
   D01: "503 \xB7 Unavailable",

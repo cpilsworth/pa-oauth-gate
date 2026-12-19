@@ -7,6 +7,13 @@ await build({
   bundle: true,
   format: "esm",
 });
+await build({
+  entryPoints: ["src/protocol/index.ts"],
+  outfile: "dist/protocol.js",
+  bundle: true,
+  packages: "external",
+  format: "esm",
+});
 const { model } = await import("../dist/catalogue.js");
 writeFileSync("dist/model.json", JSON.stringify(model, null, 2));
 writeFileSync(

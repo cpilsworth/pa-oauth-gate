@@ -8,13 +8,18 @@
     "vitest": "^4.1.12"
   },
   "name": "delegated-access-gateway",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "check": "tsc",
     "test": "vitest run",
     "build": "npm run check && node scripts/build.mjs",
-    "verify": "npm run build && npm test"
+    "verify": "npm run build && npm test",
+    "test:protocol": "vitest run test/protocol.test.ts"
+  },
+  "dependencies": {
+    "jose": "^6.3.1",
+    "oauth4webapi": "^3.8.9"
   }
 }

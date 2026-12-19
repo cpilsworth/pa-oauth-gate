@@ -1,3 +1,5 @@
+import { evaluate } from "./policy";
+export { policy } from "./policy";
 import { model } from "./catalogue";
 import { actions, isAction, type Action } from "./events";
 import type {
@@ -238,13 +240,6 @@ function actor(s: State, k: Action, browser: boolean): Actor | null {
   run(s, "A07");
   return { kind: "agent", proof: p, token };
 }
-export const policy = {
-  read: "orders:read",
-  cancel: "orders:cancel",
-  security: null,
-  products: null,
-  unknown: null,
-} as const satisfies Record<Operation, Scope | null>;
 function matches(s: State, a: Actor) {
   const b = s.binding;
   if (
@@ -271,32 +266,17 @@ export function decide(
   op: Operation,
   available = true,
 ): RuleFor<"D"> {
-  if (!available) return "D01";
-  if (
-    !Object.hasOwn(policy, op) ||
-    op === "unknown" ||
-    (a.kind === "agent" && op === "security")
-  )
-    return "D02";
-  if (a.kind === "agent" && a.token && !valid(s, a.token)) return "D03";
-  if (op === "products") return "D04";
-  if (a.kind === "guest") return "D05";
-  if (a.kind === "agent") {
-    if (!a.token) return "D06";
-    if (a.token.account !== owner) return "D07";
-    const need = policy[op];
-    if (
-      !need ||
-      !a.token.scopes.includes(need) ||
-      (need === "orders:cancel" && !s.wide)
-    )
-      return "D08";
-  } else {
-    if (a.account !== owner) return "D07";
-    if (op !== "read" && !a.fresh) return "D09";
-  }
-  if (op === "cancel" && !matches(s, a)) return "D10";
-  return "D11";
+  return evaluate(
+    a,
+    op,
+    {
+      owner,
+      validToken: a.kind === "agent" && !!a.token && valid(s, a.token),
+      scopes: s.wide ? ["orders:read", "orders:cancel"] : ["orders:read"],
+      approved: matches(s, a),
+    },
+    available,
+  );
 }
 const outcomes = {
   D01: "503 · Unavailable",
