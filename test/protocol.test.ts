@@ -61,7 +61,8 @@ async function request(
   extra = {},
   delegated = dlg,
 ) {
-  const method = path.endsWith("cancel") ? "POST" : "GET";
+  const method =
+    path.endsWith("cancel") || path.endsWith("change") ? "POST" : "GET";
   const session = await new SignJWT({
     sid: "session001",
     htm: method,
@@ -118,7 +119,8 @@ function sandbox(browser = false) {
     origin,
     issuer,
     client,
-    owner,
+    resolve: async (match) =>
+      match.params.orderId === "O42" ? { owner } : null,
     name: "Sandbox",
     agentKeys,
     issuerKeys,
@@ -344,4 +346,49 @@ test("session switches and duplicates are rejected", async () => {
       await handle(await request(order, await issue({ sub: "C2" })))
     ).json(),
   ).toEqual({ error: "session_ended" });
+});
+import { compile, examples } from "../src/services";
+test("signed parameterised retail requests resolve authoritative ownership", async () => {
+  const { config } = sandbox();
+  const handle = gateway({
+    ...config,
+    registry: compile(examples),
+    resolve: async (m) => ({
+      owner: m.params.orderId === "123" ? owner : ("C2" as UserId),
+    }),
+  });
+  const token = await issue();
+  expect((await handle(await request("/orders/123", token))).status).toBe(200);
+  expect((await handle(await request("/orders/456", token))).status).toBe(403);
+  expect((await handle(await request("/account/security", token))).status).toBe(
+    404,
+  );
+  const { resolve, ...base } = config;
+  const unresolved = gateway({ ...base, registry: compile(examples) });
+  expect((await unresolved(await request(order, token))).status).toBe(503);
+});
+test("agent receives 503 for missing facts and 202 above the service limit", async () => {
+  const { config } = sandbox();
+  const token = await issue({ scope: "bookings:change" });
+  const path = "/bookings/B7/change";
+  for (const [amount, status] of [
+    [undefined, 503],
+    [10000, 200],
+    [10001, 202],
+  ] as const) {
+    const handle = gateway({
+      ...config,
+      registry: compile(examples),
+      active: async () => ["bookings:change"],
+      resolve: async () => ({
+        owner,
+        facts: {
+          currency: "GBP",
+          allowanceMinor: 20000,
+          ...(amount ? { amountMinor: amount } : {}),
+        },
+      }),
+    });
+    expect((await handle(await request(path, token))).status).toBe(status);
+  }
 });

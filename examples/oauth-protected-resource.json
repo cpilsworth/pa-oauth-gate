@@ -1,0 +1,13 @@
+{
+  "resource": "https://shop.example",
+  "authorization_servers": [
+    "https://issuer.example"
+  ],
+  "scopes_supported": [
+    "orders:read",
+    "orders:cancel",
+    "accounts:read",
+    "payments:create",
+    "bookings:change"
+  ]
+}

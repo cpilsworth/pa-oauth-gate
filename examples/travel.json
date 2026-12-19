@@ -1,0 +1,46 @@
+{
+  "id": "travel",
+  "version": "1.0.0",
+  "scopes": {
+    "bookings:change": "Request a booking change"
+  },
+  "operations": [
+    {
+      "id": "rebook",
+      "method": "POST",
+      "path": "/bookings/{bookingId}/change",
+      "summary": "Change booking",
+      "human": "mfa",
+      "ownership": "required",
+      "agent": {
+        "access": "conditional",
+        "scopes": [
+          "bookings:change"
+        ],
+        "conditions": [
+          {
+            "fact": "currency",
+            "operator": "equals",
+            "value": "GBP"
+          },
+          {
+            "fact": "amountMinor",
+            "operator": "lte",
+            "value": 10000
+          },
+          {
+            "fact": "amountMinor",
+            "operator": "lte",
+            "valueFrom": "allowanceMinor"
+          }
+        ],
+        "onFailure": "approval",
+        "approval": {
+          "assurance": "mfa",
+          "expiresIn": 300,
+          "singleUse": true
+        }
+      }
+    }
+  ]
+}

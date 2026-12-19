@@ -1,0 +1,461 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "scopes": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      }
+    },
+    "operations": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^\\/(?:[a-zA-Z0-9_-]+|\\{[a-zA-Z][a-zA-Z0-9_]*\\})(?:\\/(?:[a-zA-Z0-9_-]+|\\{[a-zA-Z][a-zA-Z0-9_]*\\}))*$"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "human": {
+            "type": "string",
+            "enum": [
+              "public",
+              "authenticated",
+              "mfa",
+              "prohibited"
+            ]
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "required",
+              "none"
+            ]
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "public"
+                  }
+                },
+                "required": [
+                  "access"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "prohibited"
+                  }
+                },
+                "required": [
+                  "access"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "allowed"
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$"
+                    }
+                  }
+                },
+                "required": [
+                  "access",
+                  "scopes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "approval"
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$"
+                    }
+                  },
+                  "approval": {
+                    "type": "object",
+                    "properties": {
+                      "assurance": {
+                        "type": "string",
+                        "const": "mfa"
+                      },
+                      "expiresIn": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 900
+                      },
+                      "singleUse": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "assurance",
+                      "expiresIn",
+                      "singleUse"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "access",
+                  "scopes",
+                  "approval"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "conditional"
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$"
+                    }
+                  },
+                  "conditions": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "const": "equals"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "enum": [
+                                "lte",
+                                "gte"
+                              ]
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "enum": [
+                                "lte",
+                                "gte"
+                              ]
+                            },
+                            "valueFrom": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "valueFrom"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "onFailure": {
+                    "type": "string",
+                    "const": "deny"
+                  }
+                },
+                "required": [
+                  "access",
+                  "scopes",
+                  "conditions",
+                  "onFailure"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "conditional"
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$"
+                    }
+                  },
+                  "conditions": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "const": "equals"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "enum": [
+                                "lte",
+                                "gte"
+                              ]
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fact": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            },
+                            "operator": {
+                              "type": "string",
+                              "enum": [
+                                "lte",
+                                "gte"
+                              ]
+                            },
+                            "valueFrom": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_.]{0,79}$"
+                            }
+                          },
+                          "required": [
+                            "fact",
+                            "operator",
+                            "valueFrom"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "onFailure": {
+                    "type": "string",
+                    "const": "approval"
+                  },
+                  "approval": {
+                    "type": "object",
+                    "properties": {
+                      "assurance": {
+                        "type": "string",
+                        "const": "mfa"
+                      },
+                      "expiresIn": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 900
+                      },
+                      "singleUse": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "assurance",
+                      "expiresIn",
+                      "singleUse"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "access",
+                  "scopes",
+                  "conditions",
+                  "onFailure",
+                  "approval"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "path",
+          "summary",
+          "human",
+          "ownership",
+          "agent"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "scopes",
+    "operations"
+  ],
+  "additionalProperties": false
+}

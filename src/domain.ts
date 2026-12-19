@@ -8,7 +8,7 @@ export type ClientId = Id<"client">;
 export type SessionId = Id<"session">;
 export type GrantId = Id<"grant">;
 export type OperationId = Id<"operation">;
-export type Scope = "orders:read" | "orders:cancel";
+export type Scope = `${string}:${string}`;
 declare const verified: unique symbol;
 export type Proof = Readonly<{
   [verified]: true;

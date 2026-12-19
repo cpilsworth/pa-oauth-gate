@@ -1,0 +1,211 @@
+import { expect, test } from "vitest";
+import {
+  examples,
+  retail,
+  travel,
+  banking,
+  compile,
+  fromOpenAPI,
+  privateDocument,
+  authorise,
+  required,
+  commitGuard,
+  binding,
+  type Prepared,
+} from "../src/services";
+import { proof, issue, other, owner } from "../src/fixtures";
+import { initial } from "../src/engine";
+import type { Scope } from "../src/domain";
+const registry = compile(examples);
+const facts = {
+  knownPayee: true,
+  currency: "GBP",
+  amountMinor: 10000,
+  allowanceMinor: 15000,
+};
+function agent(scopes: string[]) {
+  return {
+    kind: "agent" as const,
+    proof: proof(initial()),
+    token: { ...issue(initial()), scopes: scopes as Scope[], expires: 2000 },
+  };
+}
+const guest = { kind: "guest" } as const;
+const human = { kind: "direct", account: owner, fresh: true } as const;
+for (const s of examples) {
+  test(s.id + " private OpenAPI round trip", () =>
+    expect(fromOpenAPI(privateDocument(s, "https://issuer.example"))).toEqual(
+      s,
+    ),
+  );
+  for (const o of s.operations) {
+    const scopes = required(o),
+      ctx = { owner, facts, scopes, validToken: true },
+      a = agent(scopes);
+    test(s.id + "/" + o.id + " direct and agent profiles", () => {
+      expect(authorise(o, human, ctx)).toBe(
+        o.human === "public" ? "D04" : "D11",
+      );
+      expect(authorise(o, guest, ctx)).toBe(
+        o.human === "public" ? "D04" : "D05",
+      );
+      if (o.human === "mfa")
+        expect(authorise(o, { ...human, fresh: false }, ctx)).toBe("D09");
+      expect(authorise(o, a, ctx)).toBe(
+        {
+          prohibited: "D02",
+          public: "D04",
+          conditional: "D11",
+          allowed: "D11",
+          approval: "D10",
+        }[o.agent.access],
+      );
+    });
+    if (scopes.length)
+      test(s.id + "/" + o.id + " requires grant, token and account", () => {
+        expect(authorise(o, { ...a, token: null }, ctx)).toBe("D06");
+        expect(authorise(o, a, { ...ctx, validToken: false })).toBe("D03");
+        expect(authorise(o, a, { ...ctx, owner: other })).toBe("D07");
+        for (const x of scopes) {
+          const partial = scopes.filter((y) => x !== y);
+          expect(authorise(o, a, { ...ctx, scopes: partial })).toBe("D08");
+          expect(authorise(o, agent(partial), ctx)).toBe("D08");
+        }
+      });
+  }
+}
+test("privacy and concrete matching", () => {
+  const docs = JSON.stringify(
+    registry.documents("https://example.com", "https://auth.example", "Shop"),
+  );
+  for (const x of [
+    "knownPayee",
+    "allowanceMinor",
+    "10000",
+    "/account/security",
+    "x-authorisation",
+  ])
+    expect(docs).not.toContain(x);
+  expect(registry.match("GET", "/orders/456")?.params.orderId).toBe("456");
+  for (const path of [
+    "/orders/",
+    "/orders//x",
+    "/orders/%2F",
+    "/orders/..",
+    "/orders/a/b",
+  ])
+    expect(registry.match("GET", path)).toBeUndefined();
+});
+test("ambiguous paths, duplicate scopes, undeclared scopes and invalid public access fail compilation", () => {
+  const read = retail.operations[1]!;
+  for (const operation of [
+    { ...read, id: "alt", path: "/orders/static" },
+    {
+      ...read,
+      id: "alt",
+      path: "/other",
+      agent: { access: "allowed", scopes: ["other:read"] },
+    },
+    {
+      ...read,
+      id: "alt",
+      path: "/other",
+      agent: { access: "allowed", scopes: ["orders:read", "orders:read"] },
+    },
+    { ...read, id: "alt", path: "/other", agent: { access: "public" } },
+  ]) {
+    expect(() =>
+      compile([{ ...retail, operations: [read, operation] }]),
+    ).toThrow();
+  }
+});
+test("AND conditions, thresholds, missing evidence and hard denials", () => {
+  const change = travel.operations[0]!,
+    scopes = required(change),
+    a = agent(scopes);
+  const check = (f: Record<string, string | boolean | number>) =>
+    authorise(change, a, { owner, scopes, validToken: true, facts: f });
+  expect(check(facts)).toBe("D11");
+  expect(check({ ...facts, amountMinor: 10001 })).toBe("D10");
+  expect(check({ ...facts, allowanceMinor: 9999 })).toBe("D10");
+  expect(check({ ...facts, amountMinor: -1 })).toBe("D01");
+  expect(check({ currency: "USD" })).toBe("D01");
+  const payment = banking.operations[1]!,
+    permissions = required(payment);
+  expect(
+    authorise(payment, agent(permissions), {
+      owner,
+      scopes: permissions,
+      validToken: true,
+      facts: { ...facts, knownPayee: false },
+    }),
+  ).toBe("D02");
+});
+test("conditional commit rechecks binding, versions, authority and exact expiry", () => {
+  const match = registry.match("POST", "/orders/123/cancel")!,
+    scopes = required(match.operation),
+    a = agent(scopes);
+  const p: Prepared = {
+    match,
+    id: "request1",
+    resourceVersion: "v1",
+    policyVersion: "p1",
+    detailsDigest: "digest",
+    context: { owner, scopes, validToken: true },
+  };
+  const expected = binding(p, a),
+    guard = commitGuard(expected);
+  const confirmation = {
+    account: owner,
+    binding: expected,
+    assurance: "mfa" as const,
+    confirmedAt: 1000,
+  };
+  expect(guard(p, a, 1299, confirmation)).toBe(true);
+  expect(guard(p, a, 1300, confirmation)).toBe(false);
+  expect(guard(p, a, 1200)).toBe(false);
+  for (const x of [
+    { ...p, detailsDigest: "changed" },
+    { ...p, resourceVersion: "v2" },
+    { ...p, policyVersion: "p2" },
+    { ...p, context: { ...p.context, validToken: false } },
+  ])
+    expect(guard(x, a, 1200, confirmation)).toBe(false);
+});
+
+import { memoryService } from "../src/services";
+test("single-process service accepts a prepared ID at most once", async () => {
+  const match = registry.match("POST", "/orders/123/cancel")!,
+    scopes = required(match.operation),
+    actor = agent(scopes);
+  const current: Prepared = {
+    id: "one",
+    match,
+    resourceVersion: "a",
+    policyVersion: "b",
+    detailsDigest: "example",
+    context: { owner, validToken: true, scopes },
+  };
+  const expected = binding(current, actor);
+  const service = memoryService(
+    async () => current,
+    () => ({
+      current,
+      actor,
+      now: 1200,
+      confirmation: {
+        binding: expected,
+        account: owner,
+        assurance: "mfa",
+        confirmedAt: 1100,
+      },
+    }),
+    (p) => p.id,
+  );
+  const p = await service.prepare({}, actor);
+  const results = await Promise.allSettled([
+    service.commit(p.id, commitGuard(expected)),
+    service.commit(p.id, commitGuard(expected)),
+  ]);
+  expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+});

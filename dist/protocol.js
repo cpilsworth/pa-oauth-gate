@@ -1,16 +1,16 @@
 // src/protocol/client.ts
 import * as oauth from "oauth4webapi";
 function signIn(as, id, redirect, p, transport = fetch) {
-  const agent = p.kind === "agent";
+  const agent2 = p.kind === "agent";
   const client = { client_id: id };
-  const auth = agent ? oauth.PrivateKeyJwt(p.key) : oauth.ClientSecretBasic(p.secret);
+  const auth = agent2 ? oauth.PrivateKeyJwt(p.key) : oauth.ClientSecretBasic(p.secret);
   const options = {
     [oauth.customFetch]: (url, init) => transport(url, init)
   };
   const dest = new URL(redirect);
   if (dest.protocol !== "https:" || dest.search || dest.hash || dest.username || dest.password || !as.authorization_endpoint || !as.token_endpoint || as.require_pushed_authorization_requests)
     throw Error("Unsupported client configuration");
-  if (agent && (!p.scopes.length || new URL(id).origin !== dest.origin || new URL(p.resource).protocol !== "https:"))
+  if (agent2 && (!p.scopes.length || new URL(id).origin !== dest.origin || new URL(p.resource).protocol !== "https:"))
     throw Error("Invalid agent configuration");
   for (const u of [
     as.issuer,
@@ -30,7 +30,7 @@ function signIn(as, id, redirect, p, transport = fetch) {
       state,
       code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
       code_challenge_method: "S256",
-      ...agent ? { scope: p.scopes.join(" "), prompt: "consent", resource: p.resource } : { scope: "openid", nonce }
+      ...agent2 ? { scope: p.scopes.join(" "), prompt: "consent", resource: p.resource } : { scope: "openid", nonce }
     };
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     let used = false;
@@ -40,7 +40,7 @@ function signIn(as, id, redirect, p, transport = fetch) {
       async finish(callback) {
         if (used || Date.now() >= deadline) throw Error("Expired sign-in");
         used = true;
-        if (callback.origin + callback.pathname !== redirect || callback.hash || callback.username || callback.password || (agent || callback.searchParams.has("iss")) && callback.searchParams.get("iss") !== as.issuer)
+        if (callback.origin + callback.pathname !== redirect || callback.hash || callback.username || callback.password || (agent2 || callback.searchParams.has("iss")) && callback.searchParams.get("iss") !== as.issuer)
           throw Error("Invalid callback");
         const q = oauth.validateAuthResponse(as, client, callback, state);
         const response = await oauth.authorizationCodeGrantRequest(
@@ -52,16 +52,16 @@ function signIn(as, id, redirect, p, transport = fetch) {
           verifier,
           {
             ...options,
-            additionalParameters: agent ? { resource: p.resource } : {}
+            additionalParameters: agent2 ? { resource: p.resource } : {}
           }
         );
         const tokens = await oauth.processAuthorizationCodeResponse(
           as,
           client,
           response,
-          agent ? {} : { expectedNonce: nonce, requireIdToken: true }
+          agent2 ? {} : { expectedNonce: nonce, requireIdToken: true }
         );
-        if (agent) {
+        if (agent2) {
           if (!tokens.refresh_token) throw Error("Missing refresh token");
           return check(tokens, p.scopes);
         }
@@ -77,18 +77,18 @@ function signIn(as, id, redirect, p, transport = fetch) {
     };
   }
   function check(t, allowed) {
-    const scopes2 = t.scope === void 0 ? [...allowed] : t.scope.split(" ");
-    if (!agent || t.token_type !== "bearer" || !scopes2.length || scopes2.some((x) => !allowed.some((y) => x === y)))
+    const scopes = t.scope === void 0 ? [...allowed] : t.scope.split(" ");
+    if (!agent2 || t.token_type !== "bearer" || !scopes.length || scopes.some((x) => !allowed.some((y) => x === y)))
       throw Error("Unexpected token grant");
     return {
       kind: "grant",
       access: t.access_token,
       refresh: t.refresh_token,
-      scopes: scopes2
+      scopes
     };
   }
   async function refresh(token, previous) {
-    if (!agent || !previous.length || previous.some((x) => !p.scopes.includes(x)))
+    if (!agent2 || !previous.length || previous.some((x) => !p.scopes.includes(x)))
       throw Error("Invalid refresh");
     const res = await oauth.refreshTokenGrantRequest(as, client, auth, token, {
       ...options,
@@ -160,46 +160,347 @@ import {
   jwtVerify
 } from "jose";
 
-// src/policy.ts
-var policy = {
-  read: "orders:read",
-  cancel: "orders:cancel",
-  security: null,
-  products: null,
-  unknown: null
+// src/services/contract.ts
+import { z } from "zod";
+var name = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+var scope = z.string().regex(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/);
+var approval = z.strictObject({
+  assurance: z.literal("mfa"),
+  expiresIn: z.int().min(1).max(900),
+  singleUse: z.literal(true)
+});
+var fact = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]{0,79}$/);
+var condition = z.union([
+  z.strictObject({
+    fact,
+    operator: z.literal("equals"),
+    value: z.union([z.boolean(), z.string(), z.int()])
+  }),
+  z.strictObject({
+    fact,
+    operator: z.enum(["lte", "gte"]),
+    value: z.int().nonnegative()
+  }),
+  z.strictObject({ fact, operator: z.enum(["lte", "gte"]), valueFrom: fact })
+]);
+var scoped = { scopes: z.array(scope).min(1) };
+var conditional = {
+  access: z.literal("conditional"),
+  ...scoped,
+  conditions: z.array(condition).min(1)
 };
-function evaluate(a, op, ctx, available = true) {
-  if (!available) return "D01";
-  if (!Object.hasOwn(policy, op) || op === "unknown" || a.kind === "agent" && op === "security")
-    return "D02";
-  if (a.kind === "agent" && a.token && (!ctx.validToken || a.token.client !== a.proof.client))
-    return "D03";
-  if (op === "products") return "D04";
-  if (a.kind === "guest") return "D05";
-  if (a.kind === "agent") {
-    if (!a.token) return "D06";
-    if (a.token.account !== ctx.owner) return "D07";
-    const need = policy[op];
-    if (!need || !a.token.scopes.includes(need) || !ctx.scopes.includes(need))
-      return "D08";
-  } else {
-    if (a.account !== ctx.owner) return "D07";
-    if (op !== "read" && !a.fresh) return "D09";
-  }
-  if (op === "cancel" && !ctx.approved) return "D10";
-  return "D11";
+var agent = z.union([
+  z.strictObject({ access: z.literal("public") }),
+  z.strictObject({ access: z.literal("prohibited") }),
+  z.strictObject({ access: z.literal("allowed"), ...scoped }),
+  z.strictObject({ access: z.literal("approval"), ...scoped, approval }),
+  z.strictObject({ ...conditional, onFailure: z.literal("deny") }),
+  z.strictObject({
+    ...conditional,
+    onFailure: z.literal("approval"),
+    approval
+  })
+]);
+var operation = z.strictObject({
+  id: name,
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  path: z.string().regex(
+    /^\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\})(?:\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\}))*$/
+  ),
+  summary: z.string().trim().min(1).max(200),
+  human: z.enum(["public", "authenticated", "mfa", "prohibited"]),
+  ownership: z.enum(["required", "none"]),
+  agent
+});
+var schema = z.strictObject({
+  id: name,
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  scopes: z.record(scope, z.string().trim().min(1).max(240)),
+  operations: z.array(operation).min(1)
+});
+function defineService(input) {
+  return schema.parse(input);
 }
 
+// src/services/registry.ts
+function required(op) {
+  return "scopes" in op.agent ? op.agent.scopes : [];
+}
+function authorise(op, a, c) {
+  const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
+  if (mode === "prohibited") return "D02";
+  if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
+    return "D03";
+  if (mode === "public") return "D04";
+  if (a.kind === "guest") return "D05";
+  if (a.kind === "agent" && !a.token) return "D06";
+  const user = a.kind === "direct" ? a.account : a.token?.account;
+  if (!user) return "D07";
+  if (op.ownership === "required" && !c.owner) return "D01";
+  if (op.ownership === "required" && user !== c.owner) return "D07";
+  if (a.kind === "direct")
+    return op.human === "mfa" && !a.fresh ? "D09" : "D11";
+  const p = op.agent;
+  if (!("scopes" in p) || !p.scopes.every(
+    (x) => a.token?.scopes.some((y) => y === x) && c.scopes.includes(x)
+  ))
+    return "D08";
+  if (p.access === "approval") return "D10";
+  if (p.access === "allowed") return "D11";
+  const read = (key) => c.facts && Object.hasOwn(c.facts, key) ? c.facts[key] : void 0;
+  let pass = true;
+  for (const test of p.conditions) {
+    const x = read(test.fact), y = "valueFrom" in test ? read(test.valueFrom) : test.value;
+    if (x === void 0 || y === void 0 || typeof x !== typeof y)
+      return "D01";
+    if (test.operator === "equals") {
+      if (x !== y) pass = false;
+    } else {
+      if (typeof x !== "number" || typeof y !== "number" || ![x, y].every((n) => Number.isSafeInteger(n) && n >= 0))
+        return "D01";
+      if (test.operator === "lte" ? x > y : x < y) pass = false;
+    }
+  }
+  return pass ? "D11" : p.onFailure === "deny" ? "D02" : "D10";
+}
+var segments = (s) => s.slice(1).split("/");
+var variable = (x) => x.startsWith("{");
+function freeze(value) {
+  if (value && typeof value === "object") {
+    for (const v of Object.values(value)) freeze(v);
+    Object.freeze(value);
+  }
+  return value;
+}
+function compile(inputs) {
+  if (!inputs.length) throw Error("Empty service set");
+  const services = freeze(inputs.map((x) => schema.parse(x)));
+  const names = /* @__PURE__ */ new Set(), ids = /* @__PURE__ */ new Set(), scopes = {};
+  const routes = [];
+  for (const service of services) {
+    if (names.has(service.id)) throw Error("Duplicate service");
+    names.add(service.id);
+    for (const op of service.operations) {
+      if (ids.has(op.id)) throw Error("Duplicate operation");
+      ids.add(op.id);
+      const parts = segments(op.path), params = parts.filter(variable);
+      if (new Set(params).size !== params.length || parts[0] === "openapi" || op.path === "/openapi.json")
+        throw Error("Reserved path or duplicate parameter");
+      if (routes.some(
+        (r) => r.op.method === op.method && parts.length === r.parts.length && parts.every(
+          (x, i) => variable(x) || variable(r.parts[i]) || x === r.parts[i]
+        )
+      ))
+        throw Error("Ambiguous route");
+      if ([op.agent.access, op.human].includes("public") && (op.method !== "GET" || op.ownership !== "none"))
+        throw Error("Public operations must be unowned reads");
+      const needs = required(op);
+      if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
+      for (const key of needs) {
+        const desc = service.scopes[key];
+        if (!desc || scopes[key] && scopes[key] !== desc)
+          throw Error("Unknown or conflicting scope " + key);
+        scopes[key] = desc;
+      }
+      routes.push({ parts, service, op });
+    }
+  }
+  function match(method, path) {
+    if (!/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(path)) return;
+    const values = segments(path);
+    for (const { parts, service, op } of routes) {
+      if (method === op.method && parts.length === values.length && parts.every((x, i) => variable(x) || x === values[i])) {
+        const params = Object.fromEntries(
+          parts.flatMap(
+            (x, i) => variable(x) ? [[x.slice(1, -1), values[i]]] : []
+          )
+        );
+        return {
+          service: service.id,
+          version: service.version,
+          operation: op,
+          params: Object.freeze(params)
+        };
+      }
+    }
+    return void 0;
+  }
+  function documents(origin, issuer, name2) {
+    const paths = {};
+    for (const { op, parts } of routes) {
+      if (op.agent.access === "prohibited") continue;
+      const needs = required(op);
+      const responses = {
+        200: { description: "Policy decision" },
+        400: { description: "Invalid session" },
+        401: { description: "Account authorisation required" },
+        403: { description: "Access denied" },
+        503: { description: "Policy unavailable" }
+      };
+      if ("approval" in op.agent)
+        responses[202] = { description: "Customer approval required" };
+      (paths[op.path] ??= {})[op.method.toLowerCase()] = {
+        operationId: op.id,
+        summary: op.summary,
+        parameters: parts.filter(variable).map((x) => ({
+          name: x.slice(1, -1),
+          in: "path",
+          required: true,
+          schema: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" }
+        })),
+        security: needs.length ? [{ oauth: needs }] : [],
+        responses
+      };
+    }
+    return {
+      "/.well-known/poppy.json": {
+        protocol_version: "1.0",
+        organization: { name: name2, domain: new URL(origin).host },
+        auth: { issuer, scopes },
+        apis: Object.keys(paths).length ? [
+          {
+            type: "openapi",
+            url: origin + "/openapi.json",
+            description: name2 + " operations"
+          }
+        ] : []
+      },
+      "/.well-known/oauth-protected-resource": {
+        resource: origin,
+        authorization_servers: [issuer],
+        scopes_supported: Object.keys(scopes)
+      },
+      "/openapi.json": {
+        openapi: "3.1.0",
+        info: { title: name2, version: "1.0" },
+        servers: [{ url: origin }],
+        components: {
+          securitySchemes: {
+            oauth: {
+              type: "openIdConnect",
+              openIdConnectUrl: issuer.replace(/\/$/, "") + "/.well-known/openid-configuration"
+            }
+          }
+        },
+        paths
+      }
+    };
+  }
+  return { services, scopes: Object.freeze(scopes), match, documents };
+}
+
+// src/services/examples.ts
+var approval2 = { assurance: "mfa", expiresIn: 300, singleUse: true };
+var retail = defineService({
+  id: "retail",
+  version: "1.0.0",
+  scopes: {
+    "orders:read": "Read your order",
+    "orders:cancel": "Request cancellation with customer confirmation"
+  },
+  operations: [
+    {
+      id: "products",
+      method: "GET",
+      path: "/products",
+      summary: "Browse products",
+      human: "public",
+      ownership: "none",
+      agent: { access: "public" }
+    },
+    {
+      id: "read",
+      method: "GET",
+      path: "/orders/{orderId}",
+      summary: "Read an order",
+      human: "authenticated",
+      ownership: "required",
+      agent: { access: "allowed", scopes: ["orders:read"] }
+    },
+    {
+      id: "cancel",
+      method: "POST",
+      path: "/orders/{orderId}/cancel",
+      summary: "Request cancellation",
+      human: "mfa",
+      ownership: "required",
+      agent: { access: "approval", scopes: ["orders:cancel"], approval: approval2 }
+    },
+    {
+      id: "security",
+      method: "GET",
+      path: "/account/security",
+      summary: "Review security settings",
+      human: "mfa",
+      ownership: "required",
+      agent: { access: "prohibited" }
+    }
+  ]
+});
+var banking = defineService({
+  id: "banking",
+  version: "1.0.0",
+  scopes: {
+    "accounts:read": "Read account balance",
+    "payments:create": "Request payment to an existing payee"
+  },
+  operations: [
+    {
+      id: "balance",
+      method: "GET",
+      path: "/accounts/{accountId}/balance",
+      summary: "Read balance",
+      human: "authenticated",
+      ownership: "required",
+      agent: { access: "allowed", scopes: ["accounts:read"] }
+    },
+    {
+      id: "payment",
+      method: "POST",
+      path: "/accounts/{accountId}/payments",
+      summary: "Request payment",
+      human: "mfa",
+      ownership: "required",
+      agent: {
+        access: "conditional",
+        scopes: ["payments:create"],
+        conditions: [
+          { fact: "knownPayee", operator: "equals", value: true },
+          { fact: "amountMinor", operator: "lte", valueFrom: "allowanceMinor" }
+        ],
+        onFailure: "deny"
+      }
+    }
+  ]
+});
+var travel = defineService({
+  id: "travel",
+  version: "1.0.0",
+  scopes: { "bookings:change": "Request a booking change" },
+  operations: [
+    {
+      id: "rebook",
+      method: "POST",
+      path: "/bookings/{bookingId}/change",
+      summary: "Change booking",
+      human: "mfa",
+      ownership: "required",
+      agent: {
+        access: "conditional",
+        scopes: ["bookings:change"],
+        conditions: [
+          { fact: "currency", operator: "equals", value: "GBP" },
+          { fact: "amountMinor", operator: "lte", value: 1e4 },
+          { fact: "amountMinor", operator: "lte", valueFrom: "allowanceMinor" }
+        ],
+        onFailure: "approval",
+        approval: approval2
+      }
+    }
+  ]
+});
+
 // src/protocol/resource.ts
-var scopes = {
-  "orders:read": "Read your order",
-  "orders:cancel": "Request cancellation subject to confirmation"
-};
-var routes = {
-  "GET /products": "products",
-  "GET /orders/O42": "read",
-  "POST /orders/O42/cancel": "cancel"
-};
 var json = (data, status = 200, challenge) => Response.json(data, {
   status,
   headers: {
@@ -213,6 +514,9 @@ function requireText(x) {
 function gateway(c) {
   if (new URL(c.origin).origin !== c.origin || !c.origin.startsWith("https://") || new URL(c.client).protocol !== "https:" || new URL(c.issuer).protocol !== "https:")
     throw Error("Invalid origins");
+  const registry = c.registry ?? compile([retail]);
+  const { scopes } = registry;
+  const docs = registry.documents(c.origin, c.issuer, c.name);
   const agentKeys = createLocalJWKSet(c.agentKeys), issuerKeys = createLocalJWKSet(c.issuerKeys);
   async function verify(req, raw) {
     const jwt = req.headers.get("Poppy-Session");
@@ -300,63 +604,12 @@ function gateway(c) {
   return async function handle(req) {
     const url = new URL(req.url);
     if (url.origin !== c.origin) return json({ error: "invalid_origin" }, 400);
-    if (req.method === "GET") {
-      if (url.pathname === "/.well-known/poppy.json")
-        return json({
-          protocol_version: "1.0",
-          organization: { name: c.name, domain: url.host },
-          auth: { issuer: c.issuer, scopes },
-          apis: [
-            {
-              type: "openapi",
-              url: c.origin + "/openapi.json",
-              description: "Order access and cancellation approval requests"
-            }
-          ]
-        });
-      if (url.pathname === "/.well-known/oauth-protected-resource")
-        return json({
-          resource: c.origin,
-          authorization_servers: [c.issuer],
-          scopes_supported: Object.keys(scopes)
-        });
-      if (url.pathname === "/openapi.json")
-        return json({
-          openapi: "3.1.0",
-          info: { title: c.name, version: "1.0" },
-          servers: [{ url: c.origin }],
-          components: {
-            securitySchemes: {
-              oauth: {
-                type: "openIdConnect",
-                openIdConnectUrl: c.issuer + "/.well-known/openid-configuration"
-              }
-            }
-          },
-          paths: Object.fromEntries(
-            Object.entries(routes).map(([path, op2]) => {
-              const [method, target] = path.split(" ");
-              return [
-                target,
-                {
-                  [method.toLowerCase()]: {
-                    operationId: op2,
-                    security: policy[op2] ? [{ oauth: [policy[op2]] }] : [],
-                    responses: {
-                      [op2 === "cancel" ? 202 : 200]: {
-                        description: "Policy decision"
-                      }
-                    }
-                  }
-                }
-              ];
-            })
-          )
-        });
-    }
-    const key = req.method + " " + url.pathname;
-    if (!Object.hasOwn(routes, key)) return json({ error: "not_found" }, 404);
-    const op = routes[key];
+    if (req.method === "GET" && Object.hasOwn(docs, url.pathname))
+      return json(docs[url.pathname]);
+    const match = registry.match(req.method, url.pathname);
+    if (!match || match.operation.agent.access === "prohibited")
+      return json({ error: "not_found" }, 404);
+    const op = match.operation, challenge = required(op).join(" ");
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -387,13 +640,23 @@ function gateway(c) {
       });
       if (accepted !== "ok") return json({ error: accepted }, 400);
       const actor = { kind: "agent", proof: evidence.proof, token };
-      const rule = evaluate(actor, op, {
-        owner: c.owner,
-        approved: false,
+      let details = {};
+      if (token && allowed && op.agent.access !== "public") {
+        if (c.resolve) {
+          const found = await c.resolve(match, token.account);
+          if (!found) return json({ error: "not_found" }, 404);
+          details = found;
+        } else if (op.ownership === "required" || op.agent.access === "conditional")
+          return json({ error: "unavailable" }, 503);
+      }
+      const rule = authorise(op, actor, {
+        ...details,
         validToken: allowed !== null,
         scopes: allowed ?? []
       });
       switch (rule) {
+        case "D01":
+          return json({ rule, error: "unavailable" }, 503);
         case "D04":
         case "D11":
           return json({ rule, decision: "allow" });
@@ -404,12 +667,12 @@ function gateway(c) {
             'Bearer error="invalid_token"'
           );
         case "D06":
-          return json({ rule }, 401, 'Bearer scope="' + policy[op] + '"');
+          return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
         case "D08":
           return json(
             { rule, error: "insufficient_scope" },
             403,
-            'Bearer error="insufficient_scope", scope="' + policy[op] + '"'
+            'Bearer error="insufficient_scope", scope="' + challenge + '"'
           );
         case "D10":
           return json({ rule, decision: "approval_required" }, 202);
@@ -432,7 +695,7 @@ function memorySessions() {
     jti,
     until,
     account,
-    agent
+    agent: agent2
   }) => {
     const now = Math.floor(Date.now() / 1e3);
     for (const [id2, t] of proofs) if (t <= now) proofs.delete(id2);
@@ -440,8 +703,8 @@ function memorySessions() {
     if (until <= now || proofs.has(replay)) return "invalid_session";
     proofs.set(replay, until);
     const id = key(proof.client, proof.session, proof.pairwise);
-    const record = sessions.get(id) ?? { agent, ended: false };
-    if (record.ended || record.agent !== agent || account && record.account && record.account !== account) {
+    const record = sessions.get(id) ?? { agent: agent2, ended: false };
+    if (record.ended || record.agent !== agent2 || account && record.account && record.account !== account) {
       record.ended = true;
       return "session_ended";
     }
@@ -456,6 +719,24 @@ function memorySessions() {
       if (session) session.ended = true;
     }
   };
+}
+
+// src/policy.ts
+var operations = new Map(retail.operations.map((op) => [op.id, op]));
+var policy = Object.freeze(
+  Object.fromEntries([
+    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
+    ["unknown", null]
+  ])
+);
+function evaluate(a, op, ctx, available = true) {
+  if (!available) return "D01";
+  const entry = operations.get(op);
+  if (!entry) return "D02";
+  const decision = authorise(entry, a, ctx);
+  if (op === "cancel" && (decision === "D10" || decision === "D11"))
+    return ctx.approved ? "D11" : "D10";
+  return decision;
 }
 export {
   discover,

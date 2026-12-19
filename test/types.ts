@@ -14,3 +14,38 @@ const actor: Actor = { kind: "agent", token: null };
 // @ts-expect-error Unknown events are excluded.
 advance(initial(), "bypass");
 target("G", "Live", "G07");
+import { defineService } from "../src/services";
+const service = {
+  id: "sample",
+  version: "1.0.0",
+  scopes: { "orders:read": "Read orders" },
+};
+const item = {
+  method: "GET",
+  path: "/orders",
+  summary: "List",
+  id: "list",
+  human: "authenticated",
+  ownership: "required",
+} as const;
+defineService({
+  ...service,
+  operations: [
+    // @ts-expect-error The operation requests an undeclared scope.
+    { ...item, agent: { access: "allowed", scopes: ["orders:write"] } },
+  ],
+});
+defineService({
+  ...service,
+  operations: [
+    // @ts-expect-error A prohibited operation cannot grant scopes.
+    { ...item, agent: { access: "prohibited", scopes: ["orders:read"] } },
+  ],
+});
+defineService({
+  ...service,
+  operations: [
+    // @ts-expect-error Approval requires an explicit confirmation policy.
+    { ...item, agent: { access: "approval", scopes: ["orders:read"] } },
+  ],
+});

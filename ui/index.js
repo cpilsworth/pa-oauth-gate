@@ -1,3 +1,4 @@
+import { setup } from "./services.js";
 import { model } from "../src/catalogue";
 import { labels, paths, isAction } from "../src/events";
 import { initial, advance } from "../src/engine";
@@ -347,3 +348,4 @@ $("file").onchange = async (e) => {
   e.target.value = "";
 };
 load(0);
+setup(stop);

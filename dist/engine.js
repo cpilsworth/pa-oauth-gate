@@ -1,31 +1,234 @@
-// src/policy.ts
-var policy = {
-  read: "orders:read",
-  cancel: "orders:cancel",
-  security: null,
-  products: null,
-  unknown: null
+// src/services/contract.ts
+import { z } from "zod";
+var name = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+var scope = z.string().regex(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/);
+var approval = z.strictObject({
+  assurance: z.literal("mfa"),
+  expiresIn: z.int().min(1).max(900),
+  singleUse: z.literal(true)
+});
+var fact = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]{0,79}$/);
+var condition = z.union([
+  z.strictObject({
+    fact,
+    operator: z.literal("equals"),
+    value: z.union([z.boolean(), z.string(), z.int()])
+  }),
+  z.strictObject({
+    fact,
+    operator: z.enum(["lte", "gte"]),
+    value: z.int().nonnegative()
+  }),
+  z.strictObject({ fact, operator: z.enum(["lte", "gte"]), valueFrom: fact })
+]);
+var scoped = { scopes: z.array(scope).min(1) };
+var conditional = {
+  access: z.literal("conditional"),
+  ...scoped,
+  conditions: z.array(condition).min(1)
 };
+var agent = z.union([
+  z.strictObject({ access: z.literal("public") }),
+  z.strictObject({ access: z.literal("prohibited") }),
+  z.strictObject({ access: z.literal("allowed"), ...scoped }),
+  z.strictObject({ access: z.literal("approval"), ...scoped, approval }),
+  z.strictObject({ ...conditional, onFailure: z.literal("deny") }),
+  z.strictObject({
+    ...conditional,
+    onFailure: z.literal("approval"),
+    approval
+  })
+]);
+var operation = z.strictObject({
+  id: name,
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  path: z.string().regex(
+    /^\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\})(?:\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\}))*$/
+  ),
+  summary: z.string().trim().min(1).max(200),
+  human: z.enum(["public", "authenticated", "mfa", "prohibited"]),
+  ownership: z.enum(["required", "none"]),
+  agent
+});
+var schema = z.strictObject({
+  id: name,
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  scopes: z.record(scope, z.string().trim().min(1).max(240)),
+  operations: z.array(operation).min(1)
+});
+function defineService(input) {
+  return schema.parse(input);
+}
+
+// src/services/examples.ts
+var approval2 = { assurance: "mfa", expiresIn: 300, singleUse: true };
+var retail = defineService({
+  id: "retail",
+  version: "1.0.0",
+  scopes: {
+    "orders:read": "Read your order",
+    "orders:cancel": "Request cancellation with customer confirmation"
+  },
+  operations: [
+    {
+      id: "products",
+      method: "GET",
+      path: "/products",
+      summary: "Browse products",
+      human: "public",
+      ownership: "none",
+      agent: { access: "public" }
+    },
+    {
+      id: "read",
+      method: "GET",
+      path: "/orders/{orderId}",
+      summary: "Read an order",
+      human: "authenticated",
+      ownership: "required",
+      agent: { access: "allowed", scopes: ["orders:read"] }
+    },
+    {
+      id: "cancel",
+      method: "POST",
+      path: "/orders/{orderId}/cancel",
+      summary: "Request cancellation",
+      human: "mfa",
+      ownership: "required",
+      agent: { access: "approval", scopes: ["orders:cancel"], approval: approval2 }
+    },
+    {
+      id: "security",
+      method: "GET",
+      path: "/account/security",
+      summary: "Review security settings",
+      human: "mfa",
+      ownership: "required",
+      agent: { access: "prohibited" }
+    }
+  ]
+});
+var banking = defineService({
+  id: "banking",
+  version: "1.0.0",
+  scopes: {
+    "accounts:read": "Read account balance",
+    "payments:create": "Request payment to an existing payee"
+  },
+  operations: [
+    {
+      id: "balance",
+      method: "GET",
+      path: "/accounts/{accountId}/balance",
+      summary: "Read balance",
+      human: "authenticated",
+      ownership: "required",
+      agent: { access: "allowed", scopes: ["accounts:read"] }
+    },
+    {
+      id: "payment",
+      method: "POST",
+      path: "/accounts/{accountId}/payments",
+      summary: "Request payment",
+      human: "mfa",
+      ownership: "required",
+      agent: {
+        access: "conditional",
+        scopes: ["payments:create"],
+        conditions: [
+          { fact: "knownPayee", operator: "equals", value: true },
+          { fact: "amountMinor", operator: "lte", valueFrom: "allowanceMinor" }
+        ],
+        onFailure: "deny"
+      }
+    }
+  ]
+});
+var travel = defineService({
+  id: "travel",
+  version: "1.0.0",
+  scopes: { "bookings:change": "Request a booking change" },
+  operations: [
+    {
+      id: "rebook",
+      method: "POST",
+      path: "/bookings/{bookingId}/change",
+      summary: "Change booking",
+      human: "mfa",
+      ownership: "required",
+      agent: {
+        access: "conditional",
+        scopes: ["bookings:change"],
+        conditions: [
+          { fact: "currency", operator: "equals", value: "GBP" },
+          { fact: "amountMinor", operator: "lte", value: 1e4 },
+          { fact: "amountMinor", operator: "lte", valueFrom: "allowanceMinor" }
+        ],
+        onFailure: "approval",
+        approval: approval2
+      }
+    }
+  ]
+});
+
+// src/services/registry.ts
+function required(op) {
+  return "scopes" in op.agent ? op.agent.scopes : [];
+}
+function authorise(op, a, c) {
+  const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
+  if (mode === "prohibited") return "D02";
+  if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
+    return "D03";
+  if (mode === "public") return "D04";
+  if (a.kind === "guest") return "D05";
+  if (a.kind === "agent" && !a.token) return "D06";
+  const user = a.kind === "direct" ? a.account : a.token?.account;
+  if (!user) return "D07";
+  if (op.ownership === "required" && !c.owner) return "D01";
+  if (op.ownership === "required" && user !== c.owner) return "D07";
+  if (a.kind === "direct")
+    return op.human === "mfa" && !a.fresh ? "D09" : "D11";
+  const p = op.agent;
+  if (!("scopes" in p) || !p.scopes.every(
+    (x) => a.token?.scopes.some((y) => y === x) && c.scopes.includes(x)
+  ))
+    return "D08";
+  if (p.access === "approval") return "D10";
+  if (p.access === "allowed") return "D11";
+  const read = (key) => c.facts && Object.hasOwn(c.facts, key) ? c.facts[key] : void 0;
+  let pass = true;
+  for (const test of p.conditions) {
+    const x = read(test.fact), y = "valueFrom" in test ? read(test.valueFrom) : test.value;
+    if (x === void 0 || y === void 0 || typeof x !== typeof y)
+      return "D01";
+    if (test.operator === "equals") {
+      if (x !== y) pass = false;
+    } else {
+      if (typeof x !== "number" || typeof y !== "number" || ![x, y].every((n) => Number.isSafeInteger(n) && n >= 0))
+        return "D01";
+      if (test.operator === "lte" ? x > y : x < y) pass = false;
+    }
+  }
+  return pass ? "D11" : p.onFailure === "deny" ? "D02" : "D10";
+}
+
+// src/policy.ts
+var operations = new Map(retail.operations.map((op) => [op.id, op]));
+var policy = Object.freeze(
+  Object.fromEntries([
+    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
+    ["unknown", null]
+  ])
+);
 function evaluate(a, op, ctx, available = true) {
   if (!available) return "D01";
-  if (!Object.hasOwn(policy, op) || op === "unknown" || a.kind === "agent" && op === "security")
-    return "D02";
-  if (a.kind === "agent" && a.token && (!ctx.validToken || a.token.client !== a.proof.client))
-    return "D03";
-  if (op === "products") return "D04";
-  if (a.kind === "guest") return "D05";
-  if (a.kind === "agent") {
-    if (!a.token) return "D06";
-    if (a.token.account !== ctx.owner) return "D07";
-    const need = policy[op];
-    if (!need || !a.token.scopes.includes(need) || !ctx.scopes.includes(need))
-      return "D08";
-  } else {
-    if (a.account !== ctx.owner) return "D07";
-    if (op !== "read" && !a.fresh) return "D09";
-  }
-  if (op === "cancel" && !ctx.approved) return "D10";
-  return "D11";
+  const entry = operations.get(op);
+  if (!entry) return "D02";
+  const decision = authorise(entry, a, ctx);
+  if (op === "cancel" && (decision === "D10" || decision === "D11"))
+    return ctx.approved ? "D11" : "D10";
+  return decision;
 }
 
 // src/catalogue.ts
@@ -684,7 +887,7 @@ function actions(script) {
 var owner = "C1";
 var other = "C2";
 var client = "P1";
-var operation = "cancel-O42-1";
+var operation2 = "cancel-O42-1";
 var grant = (s) => "grant-" + s.v;
 var proof = (s) => ({ client, pairwise: "pair-C1", session: "S" + s.sid });
 var issue = (s, account = owner) => ({
@@ -901,7 +1104,7 @@ function actor(s, k, browser) {
 }
 function matches(s, a) {
   const b = s.binding;
-  if (!b || s.T !== "Approved" || b.expires <= s.n || b.operation !== operation || b.order !== "O42" || b.account !== owner || s.policy !== b.policy || s.details !== b.details)
+  if (!b || s.T !== "Approved" || b.expires <= s.n || b.operation !== operation2 || b.order !== "O42" || b.account !== owner || s.policy !== b.policy || s.details !== b.details)
     return false;
   return b.kind === "direct" ? a.kind === "direct" && b.login === s.login : a.kind === "agent" && a.proof.client === b.client && b.version === s.v && b.grant === grant(s);
 }
@@ -953,7 +1156,7 @@ function request(s, k, op, browser = false) {
   if (checking) {
     if (d === "D11" && s.commits === 0 && run(s, "T07")) {
       s.commits++;
-      s.effects.push({ kind: "commit", operation });
+      s.effects.push({ kind: "commit", operation: operation2 });
       s[lane] = "Accepted";
     } else run(s, "T06");
   } else if (d === "D10") {
@@ -971,7 +1174,7 @@ function request(s, k, op, browser = false) {
       s.limit = s.n + 5;
       const common = {
         account: owner,
-        operation,
+        operation: operation2,
         order: "O42",
         policy: s.policy,
         details: s.details,
@@ -1006,7 +1209,7 @@ function transaction(s, k) {
       run(s, "T08");
       break;
     case "lost":
-      if (run(s, "T09")) s.effects.push({ kind: "reconcile", operation });
+      if (run(s, "T09")) s.effects.push({ kind: "reconcile", operation: operation2 });
       break;
     case "recover":
       run(s, "T10");

@@ -2,6 +2,14 @@
 
 This project models how a company can serve customers directly through OpenID Connect and delegate scoped access to personal agents through OAuth and the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec). [View the five state machines](docs/diagrams.md) or download the [standalone simulator](dist/Delegated-Access-TS.html).
 
+## Phase 4.5 · Business service contracts
+
+[Register a service](docs/service-contracts.md) · [JSON Schema](docs/service.schema.json) · [Examples](examples) · [Compiler](src/services)
+
+Open the offline simulator and select **Service contracts** to compare direct and delegated access. Change the travel quote from 8500 to 12000 pence and see where customer confirmation becomes necessary. The three sample services are synthetic.
+
+The gateway now resolves parameterised paths using the service registry. Replace the old fixed owner option with a trusted resource resolver. Run `npm run test:contracts` for the contract tests.
+
 ## Phase 4 · Protocol sandbox
 
 Run `npm ci` and `npm run verify` with Node 24. For the protocol journeys alone, run `npm run test:protocol`. The tests use ephemeral keys and an in-process test issuer. No account or client secret is needed.

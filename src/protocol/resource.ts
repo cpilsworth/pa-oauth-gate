@@ -8,14 +8,26 @@ import {
   type JWK,
   type JSONWebKeySet,
 } from "jose";
-import type { Actor, Token, Proof, UserId, Scope, Operation } from "../domain";
-import { evaluate, policy } from "../policy";
+import type { Actor, Token, Proof, UserId, Scope } from "../domain";
+import {
+  compile,
+  authorise,
+  required,
+  type Match,
+  type Registry,
+  type Facts,
+} from "../services/registry";
+import { retail } from "../services/examples";
 export interface Config {
   origin: string;
   issuer: string;
   name: string;
   client: string;
-  owner: UserId;
+  registry?: Registry;
+  resolve?: (
+    match: Match,
+    account: UserId,
+  ) => Promise<{ owner?: UserId; facts?: Facts } | null>;
   agentKeys: JSONWebKeySet;
   issuerKeys: JSONWebKeySet;
   // Atomic session continuity and replay check. Called only with verified evidence.
@@ -28,15 +40,6 @@ export interface Config {
   }) => Promise<"ok" | "invalid_session" | "session_ended">;
   active: (token: Token) => Promise<readonly Scope[] | null>;
 }
-const scopes = {
-  "orders:read": "Read your order",
-  "orders:cancel": "Request cancellation subject to confirmation",
-};
-const routes = {
-  "GET /products": "products",
-  "GET /orders/O42": "read",
-  "POST /orders/O42/cancel": "cancel",
-} as const;
 const json = (data: unknown, status = 200, challenge?: string) =>
   Response.json(data, {
     status,
@@ -56,6 +59,9 @@ export function gateway(c: Config) {
     new URL(c.issuer).protocol !== "https:"
   )
     throw Error("Invalid origins");
+  const registry = c.registry ?? compile([retail]);
+  const { scopes } = registry;
+  const docs = registry.documents(c.origin, c.issuer, c.name);
   const agentKeys = createLocalJWKSet(c.agentKeys),
     issuerKeys = createLocalJWKSet(c.issuerKeys);
   async function verify(req: Request, raw: string | null) {
@@ -164,64 +170,13 @@ export function gateway(c: Config) {
   return async function handle(req: Request) {
     const url = new URL(req.url);
     if (url.origin !== c.origin) return json({ error: "invalid_origin" }, 400);
-    if (req.method === "GET") {
-      if (url.pathname === "/.well-known/poppy.json")
-        return json({
-          protocol_version: "1.0",
-          organization: { name: c.name, domain: url.host },
-          auth: { issuer: c.issuer, scopes },
-          apis: [
-            {
-              type: "openapi",
-              url: c.origin + "/openapi.json",
-              description: "Order access and cancellation approval requests",
-            },
-          ],
-        });
-      if (url.pathname === "/.well-known/oauth-protected-resource")
-        return json({
-          resource: c.origin,
-          authorization_servers: [c.issuer],
-          scopes_supported: Object.keys(scopes),
-        });
-      if (url.pathname === "/openapi.json")
-        return json({
-          openapi: "3.1.0",
-          info: { title: c.name, version: "1.0" },
-          servers: [{ url: c.origin }],
-          components: {
-            securitySchemes: {
-              oauth: {
-                type: "openIdConnect",
-                openIdConnectUrl:
-                  c.issuer + "/.well-known/openid-configuration",
-              },
-            },
-          },
-          paths: Object.fromEntries(
-            Object.entries(routes).map(([path, op]) => {
-              const [method, target] = path.split(" ");
-              return [
-                target,
-                {
-                  [method!.toLowerCase()]: {
-                    operationId: op,
-                    security: policy[op] ? [{ oauth: [policy[op]] }] : [],
-                    responses: {
-                      [op === "cancel" ? 202 : 200]: {
-                        description: "Policy decision",
-                      },
-                    },
-                  },
-                },
-              ];
-            }),
-          ),
-        });
-    }
-    const key = req.method + " " + url.pathname;
-    if (!Object.hasOwn(routes, key)) return json({ error: "not_found" }, 404);
-    const op: Operation = routes[key as keyof typeof routes];
+    if (req.method === "GET" && Object.hasOwn(docs, url.pathname))
+      return json(docs[url.pathname as keyof typeof docs]);
+    const match = registry.match(req.method, url.pathname);
+    if (!match || match.operation.agent.access === "prohibited")
+      return json({ error: "not_found" }, 404);
+    const op = match.operation,
+      challenge = required(op).join(" ");
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -252,13 +207,26 @@ export function gateway(c: Config) {
       });
       if (accepted !== "ok") return json({ error: accepted }, 400);
       const actor: Actor = { kind: "agent", proof: evidence.proof, token };
-      const rule = evaluate(actor, op, {
-        owner: c.owner,
-        approved: false,
+      let details: { owner?: UserId; facts?: Facts } = {};
+      if (token && allowed && op.agent.access !== "public") {
+        if (c.resolve) {
+          const found = await c.resolve(match, token.account);
+          if (!found) return json({ error: "not_found" }, 404);
+          details = found;
+        } else if (
+          op.ownership === "required" ||
+          op.agent.access === "conditional"
+        )
+          return json({ error: "unavailable" }, 503);
+      }
+      const rule = authorise(op, actor, {
+        ...details,
         validToken: allowed !== null,
         scopes: allowed ?? [],
       });
       switch (rule) {
+        case "D01":
+          return json({ rule, error: "unavailable" }, 503);
         case "D04":
         case "D11":
           return json({ rule, decision: "allow" });
@@ -269,12 +237,12 @@ export function gateway(c: Config) {
             'Bearer error="invalid_token"',
           );
         case "D06":
-          return json({ rule }, 401, 'Bearer scope="' + policy[op] + '"');
+          return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
         case "D08":
           return json(
             { rule, error: "insufficient_scope" },
             403,
-            'Bearer error="insufficient_scope", scope="' + policy[op] + '"',
+            'Bearer error="insufficient_scope", scope="' + challenge + '"',
           );
         case "D10":
           return json({ rule, decision: "approval_required" }, 202);

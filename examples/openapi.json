@@ -1,0 +1,258 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Demo",
+    "version": "1.0"
+  },
+  "servers": [
+    {
+      "url": "https://shop.example"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "oauth": {
+        "type": "openIdConnect",
+        "openIdConnectUrl": "https://issuer.example/.well-known/openid-configuration"
+      }
+    }
+  },
+  "paths": {
+    "/products": {
+      "get": {
+        "operationId": "products",
+        "summary": "Browse products",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "read",
+        "summary": "Read an order",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "orders:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/orders/{orderId}/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "summary": "Request cancellation",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "orders:cancel"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "202": {
+            "description": "Customer approval required"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/balance": {
+      "get": {
+        "operationId": "balance",
+        "summary": "Read balance",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "accounts:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/payments": {
+      "post": {
+        "operationId": "payment",
+        "summary": "Request payment",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "payments:create"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}/change": {
+      "post": {
+        "operationId": "rebook",
+        "summary": "Change booking",
+        "parameters": [
+          {
+            "name": "bookingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "oauth": [
+              "bookings:change"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Policy decision"
+          },
+          "202": {
+            "description": "Customer approval required"
+          },
+          "400": {
+            "description": "Invalid session"
+          },
+          "401": {
+            "description": "Account authorisation required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "503": {
+            "description": "Policy unavailable"
+          }
+        }
+      }
+    }
+  }
+}

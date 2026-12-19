@@ -407,6 +407,34 @@
     .node {
       overflow-wrap: anywhere;
     }
+    #lab textarea {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #cbd6df;
+      border-radius: 8px;
+      background: #f6f8fb;
+      padding: 10px;
+      font: 13px/1.45 monospace;
+      color: #203750;
+      margin: 8px 0;
+      resize: vertical;
+    }
+    #lab pre {
+      overflow: auto;
+    }
+    #lab code,
+    #problem {
+      overflow-wrap: anywhere;
+    }
+    #problem {
+      color: #962526;
+    }
+    #lab .node {
+      font-weight: 600;
+      min-height: 56px;
+      display: grid;
+      align-items: center;
+    }
   </style>
   <header>
     <svg
@@ -422,12 +450,93 @@
       <circle cx="25" cy="5" r="3" fill="#14263b" />
       <circle cx="25" cy="24" r="3" fill="#14263b" /></svg
     >Delegated access <small> / &nbsp; FSM simulator</small
-    ><span class="push"></span><button id="im">Import</button
+    ><span class="push"></span><button id="switch">Service contracts →</button
+    ><button id="im">Import</button
     ><input type="file" id="file" hidden accept=".json" /><button id="ex">
       Export log ↓
     </button>
   </header>
-  <main>
+  <main id="lab" hidden>
+    <div class="row">
+      <h1>Service contracts</h1>
+      <span class="pill push">Local policy sandbox</span>
+    </div>
+    <p>
+      Compare both actors against one operation. Values are simulated. No
+      transaction will be sent.
+    </p>
+    <nav>
+      <select id="service" aria-label="Service">
+        <option>Retail</option>
+        <option>Banking</option>
+        <option>Travel</option></select
+      ><select id="operation" aria-label="Operation"></select>
+    </nav>
+    <article>
+      <section>
+        <div class="bar"><h2>Access decision</h2></div>
+        <div class="lanes">
+          <div class="lane">
+            <b>Customer</b>
+            <p>
+              <select aria-label="Customer assurance" id="assurance">
+                <option value="mfa">Fresh MFA</option>
+                <option value="in">Signed in</option>
+                <option value="guest">Guest</option>
+              </select>
+            </p>
+            <div id="customerResult" role="status"></div>
+          </div>
+          <div class="lane">
+            <b>Personal agent</b>
+            <p>
+              <select aria-label="Delegation" id="authority">
+                <option value="full">Full grant</option>
+                <option value="missing">Missing scope</option>
+                <option value="none">No token</option>
+                <option value="revoked">Revoked token</option>
+              </select>
+            </p>
+            <div id="agentResult" role="status"></div>
+          </div>
+        </div>
+        <div class="pad">
+          <code id="need"></code>
+          <hr />
+          <label
+            ><input type="checkbox" checked id="own" /> Customer owns this
+            resource</label
+          >
+          <h2 style="margin-top: 20px">
+            <label for="facts">Business facts</label>
+          </h2>
+          <p class="hint">
+            For travel, change amountMinor to 12000 to cross the £100 threshold.
+            Remove allowanceMinor to simulate missing evidence.
+          </p>
+          <textarea id="facts" spellcheck="false" rows="8"></textarea>
+          <p id="problem" role="alert"></p>
+        </div>
+      </section>
+      <aside class="pad">
+        <h2><label for="contract">Private contract</label></h2>
+        <p class="hint">
+          Edit the example or paste a JSON service or OpenAPI contract. Changes
+          last until you switch services or reload.
+        </p>
+        <textarea id="contract" spellcheck="false" rows="20"></textarea>
+        <div class="row">
+          <button id="compile" class="primary">Compile &amp; evaluate</button
+          ><button id="restore">Restore</button>
+        </div>
+      </aside>
+    </article>
+    <details>
+      <summary>Public discovery and filtered OpenAPI</summary>
+      <pre class="pad" id="metadata"></pre>
+    </details>
+  </main>
+  <main id="journey">
     <div class="row">
       <h1>Order cancellation</h1>
       <span class="pill push">O42 · Customer C1</span
@@ -488,9 +597,9 @@
       <div id="rules"></div>
     </details>
     <p class="hint">
-      Phase 3 · TypeScript 0.3 · Offline simulation. Protocol checks, customer
-      approvals and service responses are synthetic. Times are relative to the
-      start of the run.
+      Phase 4.5 · TypeScript 0.4.5 · Offline simulation. Protocol checks,
+      customer approvals and service responses are synthetic. Times are relative
+      to the start of the run.
     </p>
   </main>
   <script>

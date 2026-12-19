@@ -1,0 +1,24 @@
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "Demo",
+    "domain": "shop.example"
+  },
+  "auth": {
+    "issuer": "https://issuer.example",
+    "scopes": {
+      "orders:read": "Read your order",
+      "orders:cancel": "Request cancellation with customer confirmation",
+      "accounts:read": "Read account balance",
+      "payments:create": "Request payment to an existing payee",
+      "bookings:change": "Request a booking change"
+    }
+  },
+  "apis": [
+    {
+      "type": "openapi",
+      "url": "https://shop.example/openapi.json",
+      "description": "Demo operations"
+    }
+  ]
+}

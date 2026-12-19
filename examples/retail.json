@@ -1,0 +1,65 @@
+{
+  "id": "retail",
+  "version": "1.0.0",
+  "scopes": {
+    "orders:read": "Read your order",
+    "orders:cancel": "Request cancellation with customer confirmation"
+  },
+  "operations": [
+    {
+      "id": "products",
+      "method": "GET",
+      "path": "/products",
+      "summary": "Browse products",
+      "human": "public",
+      "ownership": "none",
+      "agent": {
+        "access": "public"
+      }
+    },
+    {
+      "id": "read",
+      "method": "GET",
+      "path": "/orders/{orderId}",
+      "summary": "Read an order",
+      "human": "authenticated",
+      "ownership": "required",
+      "agent": {
+        "access": "allowed",
+        "scopes": [
+          "orders:read"
+        ]
+      }
+    },
+    {
+      "id": "cancel",
+      "method": "POST",
+      "path": "/orders/{orderId}/cancel",
+      "summary": "Request cancellation",
+      "human": "mfa",
+      "ownership": "required",
+      "agent": {
+        "access": "approval",
+        "scopes": [
+          "orders:cancel"
+        ],
+        "approval": {
+          "assurance": "mfa",
+          "expiresIn": 300,
+          "singleUse": true
+        }
+      }
+    },
+    {
+      "id": "security",
+      "method": "GET",
+      "path": "/account/security",
+      "summary": "Review security settings",
+      "human": "mfa",
+      "ownership": "required",
+      "agent": {
+        "access": "prohibited"
+      }
+    }
+  ]
+}

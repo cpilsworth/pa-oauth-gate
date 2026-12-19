@@ -1,0 +1,51 @@
+{
+  "id": "banking",
+  "version": "1.0.0",
+  "scopes": {
+    "accounts:read": "Read account balance",
+    "payments:create": "Request payment to an existing payee"
+  },
+  "operations": [
+    {
+      "id": "balance",
+      "method": "GET",
+      "path": "/accounts/{accountId}/balance",
+      "summary": "Read balance",
+      "human": "authenticated",
+      "ownership": "required",
+      "agent": {
+        "access": "allowed",
+        "scopes": [
+          "accounts:read"
+        ]
+      }
+    },
+    {
+      "id": "payment",
+      "method": "POST",
+      "path": "/accounts/{accountId}/payments",
+      "summary": "Request payment",
+      "human": "mfa",
+      "ownership": "required",
+      "agent": {
+        "access": "conditional",
+        "scopes": [
+          "payments:create"
+        ],
+        "conditions": [
+          {
+            "fact": "knownPayee",
+            "operator": "equals",
+            "value": true
+          },
+          {
+            "fact": "amountMinor",
+            "operator": "lte",
+            "valueFrom": "allowanceMinor"
+          }
+        ],
+        "onFailure": "deny"
+      }
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "travel",
+    "version": "1.0.0"
+  },
+  "x-service-id": "travel",
+  "components": {
+    "securitySchemes": {
+      "oauth": {
+        "type": "oauth2",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://issuer.example/authorize",
+            "tokenUrl": "https://issuer.example/token",
+            "scopes": {
+              "bookings:change": "Request a booking change"
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/bookings/{bookingId}/change": {
+      "post": {
+        "operationId": "rebook",
+        "summary": "Change booking",
+        "security": [
+          {
+            "oauth": [
+              "bookings:change"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bookingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-authorisation": {
+          "human": "mfa",
+          "ownership": "required",
+          "agent": {
+            "access": "conditional",
+            "conditions": [
+              {
+                "fact": "currency",
+                "operator": "equals",
+                "value": "GBP"
+              },
+              {
+                "fact": "amountMinor",
+                "operator": "lte",
+                "value": 10000
+              },
+              {
+                "fact": "amountMinor",
+                "operator": "lte",
+                "valueFrom": "allowanceMinor"
+              }
+            ],
+            "onFailure": "approval",
+            "approval": {
+              "assurance": "mfa",
+              "expiresIn": 300,
+              "singleUse": true
+            }
+          }
+        },
+        "responses": {
+          "default": {
+            "description": "Service response"
+          }
+        }
+      }
+    }
+  }
+}
