@@ -87,6 +87,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          # Check credentials before contacting Cloudflare.
           missing=0
           if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
             echo "::error::Set the CLOUDFLARE_API_TOKEN Actions secret in this repository."
@@ -97,4 +98,36 @@ jobs:
             missing=1
           fi
           if [[ "$missing" == 1 ]]; then exit 1; fi
-          ./node_modules/.bin/cf deploy --prebuilt --no-provision --message "GitHub Actions $GITHUB_SHA"
+
+          # One-time migration from the reviewed dashboard configuration.
+          deploy=(./node_modules/.bin/cf deploy --prebuilt --no-provision --message "GitHub Actions $GITHUB_SHA")
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if "${deploy[@]}" >"$log" 2>&1; then
+            cat "$log"
+            exit 0
+          fi
+          cat "$log"
+          # Fail closed on any other change, CLI error or active traffic split.
+          sed -n 's/[[:space:]]*$//; /^▲  The local configuration being used/,$ { /^$/!p; }' "$log" | diff -u - /dev/fd/3 3<<'REVIEWED'
+          ▲  The local configuration being used (generated from your local configuration file) differs from the remote configuration of your Worker set via the Cloudflare Dashboard:
+          │   {
+          │     vars: {
+          │  -    OIDC_ISSUER: "https://dev-37naouno.us.auth0.com"
+          │  +    OIDC_ISSUER: "https://dev-37naouno.us.auth0.com/"
+          │     }
+          │     durable_objects: {
+          │       bindings: [
+          │         {
+          │  +        script_name: "pa-oauth-gate"
+          │         }
+          │       ]
+          │     }
+          │   }
+          │
+          │
+          │  Uploading the Worker will override the remote configuration with your local one.
+          ■  Aborting the upload operation because of conflicts. Rerun with `cf deploy --force` to override and upload anyway.
+          REVIEWED
+          echo "::notice::Applying the reviewed Auth0 issuer and GateState binding changes."
+          "${deploy[@]}" --force
