@@ -55,7 +55,7 @@ npm run verify
 SEED=421019 npm test
 ```
 
-The [verification workflow](.github/workflows/verify.yml) runs on pull requests and pushes to main. It builds the project, runs both suites, checks both profiles and checks the simulator in Chromium without live credentials. Run `npm run test:conformance` separately for the workerd suite. The [independent properties](test/policy-invariants.test.ts) exercise policy overlap and authoring order. The contract and FSM suites check authority, changes to pending approvals and revocation across retries.
+The [GitHub Actions workflow](.github/workflows/verify.yml) verifies pull requests, manual runs and pushes to `main`. After verification, a push to `main` also [deploys the Worker to Cloudflare](deploy/cpilsworth/README.md#automatic-deployment). It builds the project, runs both suites, checks both profiles and checks the simulator in Chromium without live credentials. Run `npm run test:conformance` separately for the workerd suite. The [independent properties](test/policy-invariants.test.ts) exercise policy overlap and authoring order. The contract and FSM suites check authority, changes to pending approvals and revocation across retries.
 
 The browser smoke check uses Python Playwright with its installed Chromium or the executable given by CHROMIUM. Run `python3 scripts/browser.py` from this directory after building.
 

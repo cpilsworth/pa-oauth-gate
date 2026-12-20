@@ -2,7 +2,24 @@
 
 `https://pa-oauth-gate.cpilsworth.workers.dev`. Pages come from `main--poppy--cpilsworth.aem.live`, and browser sign-in uses the `dev-37naouno` Auth0 tenant, as in oidc-worker-gate.
 
-## Deploy
+## Automatic deployment
+
+The [workflow](../../.github/workflows/verify.yml) deploys `pa-oauth-gate` after verification succeeds on a push to `main`, including a merged pull request. Pull requests and manual workflow runs only verify. Deployments run one at a time. A superseded commit skips the upload.
+
+Configure [GitHub Actions secrets and variables](https://github.com/cpilsworth/pa-oauth-gate/settings/secrets/actions) for this repository.
+
+| Name | Storage | Purpose |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Actions secret | Cloudflare API token scoped to the target account with Workers Scripts Edit permission |
+| `CLOUDFLARE_ACCOUNT_ID` | Actions variable or secret | The account containing the existing Worker. A variable takes precedence. |
+
+The deployment job checks out the verified commit, installs both lockfiles and builds the committed retail release with the Cloudflare CLI. Only the upload step receives Cloudflare credentials. It uses the validated build, disables resource provisioning and records the Git commit SHA on the Worker version.
+
+Keep `OIDC_CLIENT_SECRET`, `SESSION_HMAC_KEY` and any `ACCOUNT_LINKS` on the Worker as **secrets**. The pipeline preserves existing Cloudflare secrets and never copies them into GitHub. For a new Worker, complete the initial setup below first. Keep non-secret binding changes in [cloudflare.config.ts](cloudflare.config.ts) because a deployment can replace dashboard-only variables. Deploying this Worker does not publish EDS pages or enable the opt-in retail service.
+
+If a deployment fails because a credential is missing, add it and use **Re-run failed jobs** on the latest push to `main`. Check the deployment job and the Worker version message for the commit SHA.
+
+## Manual setup and deployment
 
 1. In the Auth0 application, allow `https://pa-oauth-gate.cpilsworth.workers.dev/.auth/callback` as a callback URL and `https://pa-oauth-gate.cpilsworth.workers.dev/` as a logout URL.
 2. Keep a secrets file outside the repository, for example `~/.config/pa-oauth-gate/secrets.env`, with `OIDC_CLIENT_SECRET` (the Auth0 app's secret) and `SESSION_HMAC_KEY` (32+ random bytes). Never commit it.

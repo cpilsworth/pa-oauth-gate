@@ -1,4 +1,4 @@
-name: Verify gateway
+name: Verify and deploy gateway
 on:
   push:
     branches: [main]
@@ -40,3 +40,61 @@ jobs:
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
           python scripts/browser.py
+
+  deploy:
+    name: Deploy pa-oauth-gate to Cloudflare
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pa-oauth-gate-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            deploy/cpilsworth/package-lock.json
+      # verify checks that the committed retail release matches a clean rebuild.
+      - name: Install locked Worker and deployment dependencies
+        run: |
+          npm ci
+          npm ci --prefix deploy/cpilsworth
+      - name: Build and validate the production Worker without credentials
+        working-directory: deploy/cpilsworth
+        run: ./node_modules/.bin/cf deploy --dry-run --no-provision
+      - name: Check this commit is still the tip of main
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping deployment because main has moved on."
+          fi
+      - name: Deploy the validated Worker
+        if: steps.tip.outputs.current == 'true'
+        working-directory: deploy/cpilsworth
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=0
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::Set the CLOUDFLARE_API_TOKEN Actions secret in this repository."
+            missing=1
+          fi
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Set CLOUDFLARE_ACCOUNT_ID as an Actions variable or secret in this repository."
+            missing=1
+          fi
+          if [[ "$missing" == 1 ]]; then exit 1; fi
+          ./node_modules/.bin/cf deploy --prebuilt --no-provision --message "GitHub Actions $GITHUB_SHA"

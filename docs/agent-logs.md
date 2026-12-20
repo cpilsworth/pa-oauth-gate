@@ -8,7 +8,7 @@ Use Node 24 with the retail profile. Run `npm ci` on a fresh checkout, then `npm
 
 ## Watch a deployment
 
-1. Deploy the Worker using the [deployment guide](../deploy/cpilsworth/README.md). The repository's verification workflow does not deploy.
+1. Check that the [automatic deployment](../deploy/cpilsworth/README.md#automatic-deployment) for the latest push to `main` succeeded.
 2. In Cloudflare, open **Workers & Pages → pa-oauth-gate → Observability → Logs**. Filter for the structured field `event` equal to `agent.negotiation`. Alternatively run `npx cf observability tail --worker pa-oauth-gate` with an authenticated Cloudflare CLI.
 3. Trigger an agent task. Select a signed `tasks` or `operation` event, filter on its `conversationId` and sort oldest first. Use `requestId` for a single attempt. The same proof session can span several operations and token changes.
 
