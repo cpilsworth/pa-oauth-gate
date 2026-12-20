@@ -1,3 +1,4 @@
+import { observeAgent } from "../../src/protocol/negotiation";
 import { accountDirectory } from "../../src/accounts";
 import { z } from "zod";
 import { compile, examples } from "../../src/services";
@@ -80,22 +81,25 @@ function authorities(env: Env): Authorities {
 let current: Publication | undefined;
 export default {
   async fetch(request: Request, env: Env) {
-    try {
-      current ??= await publish(
-        {
-          ...snapshot.profile,
-          ...(env.SITE_ORIGIN ? { site: env.SITE_ORIGIN } : {}),
-          ...(env.OIDC_ISSUER ? { issuer: env.OIDC_ISSUER } : {}),
-        },
-        snapshot.sheet,
-        compile(examples),
-      );
-      return await unified(current, env, authorities(env))(request);
-    } catch {
-      return Response.json(
-        { error: "unavailable" },
-        { status: 503, headers: { "cache-control": "no-store" } },
-      );
-    }
+    return observeAgent(request, env, async (trace) => {
+      try {
+        current ??= await publish(
+          {
+            ...snapshot.profile,
+            ...(env.SITE_ORIGIN ? { site: env.SITE_ORIGIN } : {}),
+            ...(env.OIDC_ISSUER ? { issuer: env.OIDC_ISSUER } : {}),
+          },
+          snapshot.sheet,
+          compile(examples),
+        );
+        trace?.published(current, request);
+        return await unified(current, env, authorities(env))(request, trace);
+      } catch {
+        return Response.json(
+          { error: "unavailable" },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+    });
   },
 };

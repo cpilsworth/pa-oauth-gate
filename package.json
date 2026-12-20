@@ -22,6 +22,7 @@
     "test:conformance": "vitest run --config test/gate-conformance/vitest.config.ts",
     "build": "npm run check && node scripts/build.ts && npm run profile",
     "verify": "npm run build && npm test",
+    "demo:agent-logs": "SHOW_AGENT_LOGS=1 vitest run --disableConsoleIntercept test/protocol.test.ts -t 'negotiation logs link'",
     "test:protocol": "vitest run test/protocol.test.ts",
     "test:contracts": "vitest run test/contracts.test.ts",
     "profile": "node scripts/publish-profile.ts"

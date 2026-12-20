@@ -1,3 +1,4 @@
+import type { Negotiation } from "./protocol/negotiation";
 import site from "./browser";
 import {
   clearSessionCookie,
@@ -16,6 +17,7 @@ export type Authorities = Pick<
   "client" | "agentKeys" | "issuerKeys" | "account" | "resolve" | "active"
 >;
 export interface BrowserEnv {
+  AGENT_LOGS?: string;
   GATE_STATE: Namespace;
   CLIENT_ID: string;
   OIDC_CLIENT_SECRET: string;
@@ -91,16 +93,16 @@ export function unified(
       };
     },
   });
-  const api = async (req: Request) => {
-    const res = await poppy(req);
+  const api = async (req: Request, trace?: Negotiation) => {
+    const res = await poppy(req, trace);
     if (stale.has(req)) res.headers.append("set-cookie", clearSessionCookie());
     return res;
   };
-  return (request: Request) =>
+  return (request: Request, trace?: Negotiation) =>
     route(request, {
       SITE_ORIGIN: origin,
       CONTENT_ROOT: contentRoot,
       pages: { fetch: async (req) => site.fetch(req, browserEnv) },
-      api: { fetch: api },
+      api: { fetch: (req) => api(req, trace) },
     });
 }

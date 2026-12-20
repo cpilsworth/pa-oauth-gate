@@ -22,6 +22,10 @@ The Auth0 issuer must match discovery exactly, including the trailing slash. Thi
 
 To demonstrate access to order O42, add ACCOUNT_LINKS to the external secrets file. Supply JSON following the [directory example](../../docs/cloudflare-eds.md#account-and-issuer-configuration). Use the configured Auth0 issuer and browser client, the verified subject of your chosen demo user, and account C1. Include rows for the smoke client `https://smoke.invalid/client.json` with subjects C1 and C2 mapped to their respective accounts. No real user is linked by default. The setting applies to both channels.
 
+## Agent negotiation logs
+
+Workers Logs are enabled in this configuration. After deployment, follow the [agent log guide](../../docs/agent-logs.md) to inspect a signed exchange. Set the Worker text binding `AGENT_LOGS` to `off` to disable these events.
+
 ## Smoke test
 
 `node smoke.ts` checks the live Worker: discovery documents, page forwarding, the OIDC redirect with PKCE, stale-cookie clearing, every caller × operation API decision against the catalogue's decision function, and the A-machine rejections, replay and session pinning. It exits with 1 on any mismatch.

@@ -735,7 +735,7 @@ function channel(req, origin2) {
 }
 
 // src/protocol/resource.ts
-var json = (data, status = 200, challenge) => Response.json(data, {
+var respond = (data, status = 200, challenge) => Response.json(data, {
   status,
   headers: {
     "cache-control": "no-store",
@@ -838,7 +838,11 @@ function gateway(c) {
       scopes: t.scope.split(" ").filter((x) => Object.hasOwn(scopes, x))
     };
   }
-  return async function handle(req) {
+  return async function handle(req, trace) {
+    function json(...args) {
+      trace?.result(args[0]);
+      return respond(...args);
+    }
     const url = new URL(req.url);
     if (pub) {
       const result = publicationResponse(pub, req);
@@ -855,15 +859,18 @@ function gateway(c) {
       if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
         return json({ error: "version_unsupported" }, 400);
       const session = await verify(req, null).catch(() => null);
+      trace?.verified(session?.proof);
       if (!session) return json({ error: "invalid_session" }, 400);
       try {
         const status = await c.accept(session);
+        trace?.accepted(status);
         return status === "ok" ? json(pub.tasks) : json({ error: status }, 400);
       } catch {
         return json({ error: "unavailable" }, 503);
       }
     }
     const match = registry.match(req.method, url.pathname);
+    trace?.matched(match);
     const op = match?.operation, challenge = op ? required(op).join(" ") : "";
     const mode = channel(req, c.origin);
     if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
@@ -892,8 +899,10 @@ function gateway(c) {
         'Bearer error="invalid_token"'
       );
     const evidence = await verify(req, raw).catch(() => null);
+    trace?.verified(evidence?.proof);
     if (!evidence) return json({ error: "invalid_session" }, 400);
     let token = raw ? await access(raw).catch(() => null) : null;
+    if (raw) trace?.checkedToken(!!token);
     if (raw && !token)
       return json(
         { error: "invalid_token" },
@@ -918,6 +927,7 @@ function gateway(c) {
     }
     let allowed = [];
     if (token) allowed = await c.active(token).catch(() => "unknown");
+    if (token) trace?.authority(token, allowed);
     let accepted;
     try {
       accepted = await c.accept({
@@ -927,6 +937,7 @@ function gateway(c) {
     } catch {
       return json({ error: "unavailable" }, 503);
     }
+    trace?.accepted(accepted);
     if (accepted !== "ok") return json({ error: accepted }, 400);
     const actor = { kind: "agent", proof: evidence.proof, token };
     return resolveDecision(

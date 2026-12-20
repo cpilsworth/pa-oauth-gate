@@ -1,3 +1,4 @@
+import type { Negotiation } from "./negotiation";
 import type { AccountResolver } from "../accounts";
 import {
   publicationResponse,
@@ -53,7 +54,7 @@ export interface Config {
   }) => Promise<"ok" | "invalid_session" | "session_ended">;
   active: (token: Token) => Promise<readonly Scope[] | null>;
 }
-const json = (data: unknown, status = 200, challenge?: string) =>
+const respond = (data: unknown, status = 200, challenge?: string) =>
   Response.json(data, {
     status,
     headers: {
@@ -189,7 +190,11 @@ export function gateway(c: Config) {
       scopes: t.scope.split(" ").filter((x) => Object.hasOwn(scopes, x)),
     } as unknown as Token;
   }
-  return async function handle(req: Request) {
+  return async function handle(req: Request, trace?: Negotiation) {
+    function json(...args: Parameters<typeof respond>) {
+      trace?.result(args[0]);
+      return respond(...args);
+    }
     const url = new URL(req.url);
     if (pub) {
       const result = publicationResponse(pub, req);
@@ -206,9 +211,11 @@ export function gateway(c: Config) {
       if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
         return json({ error: "version_unsupported" }, 400);
       const session = await verify(req, null).catch(() => null);
+      trace?.verified(session?.proof);
       if (!session) return json({ error: "invalid_session" }, 400);
       try {
         const status = await c.accept(session);
+        trace?.accepted(status);
         return status === "ok" ? json(pub.tasks) : json({ error: status }, 400);
       } catch {
         return json({ error: "unavailable" }, 503);
@@ -217,6 +224,7 @@ export function gateway(c: Config) {
     // Unknown and channel-prohibited operations are decided (D02) only after
     // the caller has been verified, like every other decision.
     const match = registry.match(req.method, url.pathname);
+    trace?.matched(match);
     const op = match?.operation,
       challenge = op ? required(op).join(" ") : "";
     const mode = channel(req, c.origin);
@@ -246,8 +254,10 @@ export function gateway(c: Config) {
         'Bearer error="invalid_token"',
       );
     const evidence = await verify(req, raw).catch(() => null);
+    trace?.verified(evidence?.proof);
     if (!evidence) return json({ error: "invalid_session" }, 400);
     let token = raw ? await access(raw).catch(() => null) : null;
+    if (raw) trace?.checkedToken(!!token);
     if (raw && !token)
       return json(
         { error: "invalid_token" },
@@ -275,7 +285,8 @@ export function gateway(c: Config) {
     // needs the token.
     let allowed: readonly string[] | null | "unknown" = [];
     if (token) allowed = await c.active(token).catch(() => "unknown" as const);
-    let accepted: string;
+    if (token) trace?.authority(token, allowed);
+    let accepted: Awaited<ReturnType<Config["accept"]>>;
     try {
       accepted = await c.accept({
         ...evidence,
@@ -284,6 +295,7 @@ export function gateway(c: Config) {
     } catch {
       return json({ error: "unavailable" }, 503);
     }
+    trace?.accepted(accepted);
     if (accepted !== "ok") return json({ error: accepted }, 400);
     const actor: Actor = { kind: "agent", proof: evidence.proof, token };
     return resolveDecision(

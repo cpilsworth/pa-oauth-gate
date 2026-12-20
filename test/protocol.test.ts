@@ -1024,3 +1024,189 @@ test("different verified subjects resolve to one customer before owner, grant an
   });
   expect((await down(await request(path, await issue()))).status).toBe(503);
 });
+
+import worker from "../examples/cloudflare/worker";
+async function loggingFixture() {
+  const { env, cookie } = await setupUnified();
+  const vars = {
+    ...env,
+    SITE_ORIGIN: origin,
+    OIDC_ISSUER: issuer,
+    AGENT_CLIENT: client,
+    AGENT_JWKS: JSON.stringify(agentKeys),
+    ISSUER_JWKS: JSON.stringify(issuerKeys),
+    DEMO_RECORDS: JSON.stringify({
+      grants: [
+        {
+          account: owner,
+          client,
+          id: "G1",
+          version: 1,
+          scopes: ["orders:read", "orders:cancel"],
+          expires: now() + 900,
+        },
+      ],
+      resources: ["read", "cancel"].map((operation) => ({
+        service: "retail",
+        operation,
+        owner,
+        params: { orderId: "O42" },
+      })),
+    }),
+  };
+  return { handle: (req: Request) => worker.fetch(req, vars), vars, cookie };
+}
+
+test("negotiation logs link signed task discovery, scope challenges, retries and approval without exposing credentials", async () => {
+  const { handle, cookie, vars } = await loggingFixture();
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const read = "/api" + order,
+      write = "/api" + cancel;
+    const token = await issue({ scope: "orders:read private:secret" });
+    const discovery = await handle(
+      new Request(origin + "/.well-known/poppy.json?secret=never-log"),
+    );
+    expect(discovery.status).toBe(200);
+    const tasks = await request("/poppy/tasks");
+    const index = await (await handle(tasks)).json();
+    await handle(new Request(index.skill_index.skills[0].url));
+    await handle(new Request(origin + "/openapi.json"));
+    await handle(new Request(origin + "/.well-known/oauth-protected-resource"));
+    const first = await handle(await request(read));
+    expect(first.headers.get("www-authenticate")).toContain("orders:read");
+    await handle(await request(read, token));
+    await handle(await request(write, token));
+    await handle(await request(write, await issue({ scope: "orders:cancel" })));
+    await handle(tasks);
+    await handle(await request(read, token, { sid: "next-session" }));
+    const browserCookie = await cookie();
+    await handle(
+      new Request(origin + read, { headers: { cookie: browserCookie } }),
+    );
+    const events = log.mock.calls.map(([event]) => event);
+    expect(events).toHaveLength(11);
+    expect(events.map((e) => e.stage)).toEqual([
+      "discovery",
+      "tasks",
+      "skill",
+      "openapi",
+      "oauth_metadata",
+      "operation",
+      "operation",
+      "operation",
+      "operation",
+      "tasks",
+      "operation",
+    ]);
+    for (const i of [0, 2, 3, 4]) {
+      expect(events[i].caller).toBe("public");
+      expect(events[i].conversationId).toBeUndefined();
+    }
+    const id = events[1].conversationId;
+    expect(id).toMatch(/^[a-f0-9]{24}$/);
+    expect(events[1].offeredSkills).toEqual(["check-order", "cancel-order"]);
+    expect(events[2].skill).toBe("check-order");
+    expect(events[5]).toMatchObject({
+      operation: "retail.read",
+      challenge: "bearer",
+      status: 401,
+      rule: "D06",
+      outcome: "token_required",
+      requiredScopes: ["orders:read"],
+    });
+    expect(events[6]).toMatchObject({
+      rule: "D11",
+      token: "verified",
+      grant: "active",
+      effectiveScopes: ["orders:read"],
+      outcome: "allowed",
+    });
+    expect(events[7]).toMatchObject({
+      challenge: "insufficient_scope",
+      requiredScopes: ["orders:cancel"],
+      effectiveScopes: [],
+      rule: "D08",
+    });
+    expect(events[8]).toMatchObject({
+      rule: "D10",
+      status: 202,
+      outcome: "approval_required",
+    });
+    expect(events[9]).toMatchObject({
+      proof: "verified",
+      sessionCheck: "invalid_session",
+      outcome: "invalid_session",
+    });
+    for (const event of events.slice(5, 10))
+      expect(event.conversationId).toBe(id);
+    expect(events[10].conversationId).not.toBe(id);
+    expect(new Set(events.map((e) => e.requestId)).size).toBe(events.length);
+    const text = JSON.stringify(events);
+    for (const secret of [
+      browserCookie,
+      vars.SESSION_HMAC_KEY,
+      token,
+      tasks.headers.get("Poppy-Session")!,
+      "pairwise-user",
+      "session001",
+      "next-session",
+      "private:secret",
+      "never-log",
+      "/orders/O42",
+      "grant_id",
+      '"C1"',
+      '"G1"',
+    ])
+      expect(text).not.toContain(secret);
+    if (process.env.SHOW_AGENT_LOGS === "1")
+      for (const event of events) console.log(JSON.stringify(event));
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("negotiation logging rejects untrusted labels, tolerates logger failure and can be disabled", async () => {
+  const { handle, vars } = await loggingFixture();
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const path = origin + "/api/orders/dont-log-this";
+    const headers = {
+      "Poppy-Session": "dont-log-this",
+      "Poppy-Version": "1.0",
+    };
+    for (const set of [
+      headers,
+      { ...headers, "Poppy-Version": "dont-log-this" },
+      { ...headers, cookie: "dont-log-this" },
+    ]) {
+      expect((await handle(new Request(path, { headers: set }))).status).toBe(
+        400,
+      );
+    }
+    const events = log.mock.calls.map(([event]) => event);
+    expect(events.map((e) => e.outcome)).toEqual([
+      "invalid_session",
+      "version_unsupported",
+      "mixed_credentials",
+    ]);
+    expect(
+      events.every((e) => !e.conversationId && e.caller === "unverified"),
+    ).toBe(true);
+    expect(JSON.stringify(events)).not.toContain("dont-log-this");
+    log.mockImplementation(() => {
+      throw Error("logger unavailable");
+    });
+    expect(
+      (await handle(await request("/api" + order, await issue()))).status,
+    ).toBe(200);
+    expect(log).toHaveBeenCalledTimes(4);
+    const disabled = { ...vars, AGENT_LOGS: "off" };
+    expect(
+      (await worker.fetch(await request("/poppy/tasks"), disabled)).status,
+    ).toBe(200);
+    expect(log).toHaveBeenCalledTimes(4);
+  } finally {
+    log.mockRestore();
+  }
+});

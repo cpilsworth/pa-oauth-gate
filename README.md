@@ -8,6 +8,10 @@ The [single Worker](examples/cloudflare/worker.ts) combines OIDC login, EDS deli
 
 See the [configuration and verification guide](docs/cloudflare-eds.md). This reference implementation returns policy decisions. Business writes and live grant management require trusted service adapters.
 
+## Follow a personal agent session
+
+Run `npm run demo:agent-logs` with the default retail profile for a local signed exchange. In Cloudflare Workers Logs, filter on `event = agent.negotiation`, then select a `conversationId` to follow the same verified session through challenges, retries and customer approval requests. [Read the log guide](docs/agent-logs.md).
+
 ## Poppy task and skill publishing with AEM Edge Delivery Services
 
 **Cloudflare BYO CDN** · [Route website authentication, Poppy discovery and agent API requests through one public Worker](docs/cloudflare-eds.md).
