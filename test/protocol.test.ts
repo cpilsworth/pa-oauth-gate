@@ -1102,6 +1102,160 @@ async function retailFixture() {
   const manage = (body?: object, held = login) => web(accountPath, body, held);
   return { handle, agent, web, login, manage, cookie, vars, records, grant };
 }
+test("retail: ambiguous browser links deny both subjects without changing agent grants", async () => {
+  const { vars, cookie, web, agent } = await retailFixture();
+  const links = JSON.parse(vars.ACCOUNT_LINKS);
+  links.push({ ...links[0], subject: "second" });
+  vars.ACCOUNT_LINKS = JSON.stringify(links);
+  for (const sub of ["alice", "second"]) {
+    const held = await cookie(sub);
+    const result = await web("/api/orders/O42", undefined, held);
+    expect(result.status).toBe(403);
+    expect(await result.json()).toMatchObject({ rule: "D07" });
+    expect((await web("/orders/o42", undefined, held)).status).toBe(403);
+  }
+  expect((await agent("/api/orders/O42")).status).toBe(200);
+});
+
+test("session check masks identity and a same-origin switch revokes the previous login before leaving", async () => {
+  const { handle, cookie } = await setupUnified();
+  const held = await cookie("auth0|private123456");
+  const request = (path: string, method = "GET", from = origin, value = held) =>
+    handle(
+      new Request(origin + path, {
+        method,
+        headers: { origin: from, cookie: value },
+      }),
+    );
+  const page = "/.auth/session",
+    change = "/.auth/switch";
+  const fetcher = vi.fn(async (input: Request | string) => {
+    if (input === issuer + "/.well-known/openid-configuration")
+      return Response.json(as);
+    throw Error("Unexpected fetch");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    expect((await request(change)).status).toBe(405);
+    expect(
+      (await request(change, "POST", "https://elsewhere.example")).status,
+    ).toBe(403);
+    const session = await request(page);
+    const html = await session.text();
+    expect(html).toContain("…123456");
+    expect(html).not.toContain("private");
+    expect(html).not.toContain(held);
+    expect(session.headers.get("cache-control")).toBe("private, no-store");
+    expect(fetcher).not.toHaveBeenCalled();
+    const old = await cookie();
+    expect((await request("/api/orders/O42", "GET", origin, old)).status).toBe(
+      200,
+    );
+    const result = await request(change, "POST", origin, old);
+    expect(result.status).toBe(302);
+    const location = new URL(result.headers.get("location")!);
+    expect(location.origin).toBe(issuer);
+    expect(location.searchParams.get("prompt")).toBe("login");
+    expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(
+      result.headers
+        .getSetCookie()
+        .some((c) => c.startsWith("__Host-gate_session=;")),
+    ).toBe(true);
+    expect((await request("/api/orders/O42", "GET", origin, old)).status).toBe(
+      401,
+    );
+    expect(await (await request(page, "GET", origin, old)).text()).toContain(
+      "Signed out",
+    );
+    expect(await (await request(page)).text()).toContain("…123456");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("retail: order HTML and API require the same owner before EDS receives a request", async () => {
+  const { vars, cookie, login } = await retailFixture();
+  const other = await cookie("bob"),
+    unknown = await cookie("unknown");
+  const eds = vi.fn(async () => new Response("O42 sample markup"));
+  vi.stubGlobal("fetch", async (input: Request | string) =>
+    input === issuer + "/.well-known/openid-configuration"
+      ? Response.json(as)
+      : eds(),
+  );
+  try {
+    for (const flag of ["false", "true"]) {
+      const settings = {
+        ...vars,
+        RETAIL_DEMO: flag,
+        ACCESS_POLICY: JSON.stringify({ default_tier: "public", rules: [] }),
+      };
+      const get = (path: string, held: string, method = "GET") =>
+        worker.fetch(
+          new Request(origin + path, { method, headers: { cookie: held } }),
+          settings,
+        );
+      const paths = [
+        "/orders",
+        "/orders/",
+        "/orders.plain.html",
+        "/orders/o42",
+        "/orders/O42/",
+        "/orders/o42.plain.html",
+        "/orders/o42/cancel?from=account",
+        "/account/orders",
+      ];
+      eds.mockClear();
+      const anonymous = await get("/orders", "");
+      expect(anonymous.status).toBe(302);
+      expect(new URL(anonymous.headers.get("location")!).origin).toBe(issuer);
+      expect((await get("/orders/o99", login)).status).toBe(403);
+      for (const held of [other, unknown]) {
+        const api = await get("/api/orders/O42", held);
+        expect(api.status).toBe(403);
+        expect(await api.json()).toMatchObject({ rule: "D07" });
+        for (const path of paths) {
+          const res = await get(path, held);
+          expect(res.status).toBe(403);
+          expect(res.headers.get("cache-control")).toBe("private, no-store");
+          expect(await res.text()).not.toContain("O42");
+        }
+        expect((await get("/orders/o42", held, "HEAD")).status).toBe(403);
+      }
+      expect(eds).not.toHaveBeenCalled();
+      expect((await get("/api/orders/O42", login)).status).toBe(200);
+      for (const path of paths) {
+        const res = await get(path, login);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(await res.text()).toContain("O42");
+      }
+      expect(eds).toHaveBeenCalledTimes(paths.length);
+      expect((await get("/orders", other)).status).toBe(403);
+      expect(eds).toHaveBeenCalledTimes(paths.length);
+      expect((await get("/help/orders", other)).status).toBe(200);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test("retail: unavailable order authority does not forward a page", async () => {
+  const { handle, cookie } = await setupUnified(() => true);
+  const eds = vi.fn(async () => new Response("O42"));
+  vi.stubGlobal("fetch", eds);
+  try {
+    const res = await handle(
+      new Request(origin + "/orders/o42", {
+        headers: { cookie: await cookie() },
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(eds).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 test("retail: signed agent proposes, customer confirms once and both channels see the same order", async () => {
   const { agent, manage, web } = await retailFixture();
   const propose = () => agent("/api" + cancel);

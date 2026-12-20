@@ -1,6 +1,11 @@
 import { loadConfig } from "./config";
 import { OidcClient } from "./oidc";
-import { clearSessionCookie, hasSessionCookie, readSession } from "./session";
+import {
+  clearSessionCookie,
+  hasSessionCookie,
+  readSession,
+  type ActiveSession,
+} from "./session";
 import { classify, isAuthorized, matchesAny } from "./policy";
 import { forwardToOrigin, fetchErrorPage } from "./origin";
 import {
@@ -9,14 +14,27 @@ import {
   type RuntimePolicy,
 } from "./policy-snapshot";
 import { normalizePath } from "./path";
-import { errorResponse, errorPageResponse, requestId } from "./http";
+import {
+  errorResponse,
+  errorPageResponse,
+  requestId,
+  securityHeaders,
+} from "./http";
 import type { GateConfig, GateEnv } from "./types";
 import { errorMessage } from "./util";
 
+export type PageCheck = (
+  session: ActiveSession,
+) => Promise<"allow" | "deny" | "unavailable">;
+
 export default {
-  async fetch(request: Request, env: GateEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: GateEnv,
+    check?: PageCheck,
+  ): Promise<Response> {
     try {
-      const result = await handleRequest(request, env);
+      const result = await handleRequest(request, env, check);
       if (result.headers.has("set-cookie"))
         result.headers.set("cache-control", "private, no-store");
       return result;
@@ -39,12 +57,44 @@ export default {
 async function handleRequest(
   request: Request,
   env: GateEnv,
+  check?: PageCheck,
 ): Promise<Response> {
   const url = new URL(request.url);
   const config = loadConfig(env);
   const oidc = new OidcClient(config);
 
   // Gate-owned routes first (exact match on the raw path).
+  if (url.pathname === "/.auth/session") {
+    if (request.method !== "GET")
+      return errorResponse(405, "method_not_allowed");
+    const session = await readSession(request, config);
+    const suffix = session?.sub.match(/[a-zA-Z0-9]{6}$/)?.[0];
+    const identity = session
+      ? `Signed in${suffix ? " as …" + suffix : ""} since ${new Date(session.iat * 1000).toISOString()}`
+      : "Signed out";
+    const response = new Response(
+      `<!doctype html><html lang="en"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Current sign-in</title><main><h1>Current sign-in</h1>
+      <p>${identity}</p>
+      <form method="post" action="/.auth/switch"><button>${session ? "Switch account" : "Sign in"}</button></form>
+      ${session ? '<p><a href="/orders">View orders</a></p><form method="post" action="/.auth/logout"><button>Sign out</button></form>' : ""}
+      </main></html>`,
+      {
+        headers: securityHeaders({
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy":
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+          "referrer-policy": "same-origin",
+          "cross-origin-resource-policy": "same-origin",
+        }),
+      },
+    );
+    if (!session && hasSessionCookie(request))
+      response.headers.append("set-cookie", clearSessionCookie());
+    return response;
+  }
+  if (url.pathname === "/.auth/switch") return oidc.switchAccount(request, url);
   if (url.pathname === config.routes.callback)
     return oidc.handleCallback(request, url);
   if (url.pathname === "/.auth/step-up") return oidc.stepUp(request, url);
@@ -73,7 +123,12 @@ async function handleRequest(
       return policyUnavailable(request, pathname, err);
     throw err;
   }
-  const { tier, audience } = classify(pathname, runtimePolicy.policy);
+  const { tier: configured, audience } = classify(
+    pathname,
+    runtimePolicy.policy,
+  );
+  // A page bound to a resource must never take the public cache path.
+  const tier = check && configured === "public" ? "protected" : configured;
 
   // public: forward before touching the cookie.
   if (tier === "public")
@@ -111,6 +166,15 @@ async function handleRequest(
     return await forbidden(request, config);
   }
 
+  if (check) {
+    const decision = await check(session).catch(() => "unavailable" as const);
+    if (decision === "unavailable")
+      return errorResponse(503, "unavailable", {
+        requestId: requestId(request),
+      });
+    if (decision !== "allow")
+      return errorResponse(403, "forbidden", { requestId: requestId(request) });
+  }
   return forwardToOrigin(request, session, tier, config, pathname);
 }
 

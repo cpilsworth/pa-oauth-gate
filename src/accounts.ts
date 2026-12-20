@@ -18,12 +18,33 @@ const key = (i: Identity) =>
   JSON.stringify([i.channel, i.issuer, i.client, i.subject]);
 // An explicitly configured directory is closed. Unknown subjects never inherit
 // a business account just because the identifiers happen to coincide.
-export function accountDirectory(input: unknown): AccountResolver {
+export function accountDirectory(
+  input: unknown,
+  options?: { singleBrowserOwner: boolean },
+): AccountResolver {
+  const ambiguous = new Set<string>();
+  const owners = new Set<string>();
+  const browserKey = (i: Identity, account: string) =>
+    JSON.stringify([i.issuer, i.client, account]);
   const entries = new Map<string, UserId>();
   for (const row of z.array(link).parse(input)) {
     const id = key(row);
     if (entries.has(id)) throw Error("Duplicate customer identity");
     entries.set(id, row.account as UserId);
+    if (options?.singleBrowserOwner && row.channel === "browser") {
+      const owner = browserKey(row, row.account);
+      if (owners.has(owner)) ambiguous.add(owner);
+      owners.add(owner);
+    }
   }
-  return async (identity) => entries.get(key(identity)) ?? null;
+  return async (identity) => {
+    const account = entries.get(key(identity));
+    if (
+      !account ||
+      (identity.channel === "browser" &&
+        ambiguous.has(browserKey(identity, account)))
+    )
+      return null;
+    return account;
+  };
 }

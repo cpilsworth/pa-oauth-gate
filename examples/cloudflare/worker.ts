@@ -95,7 +95,11 @@ async function authorities(env: Env): Promise<Authorities> {
   return {
     ...(demo ? { demo } : {}),
     ...(env.ACCOUNT_LINKS !== undefined
-      ? { account: accountDirectory(JSON.parse(env.ACCOUNT_LINKS)) }
+      ? {
+          account: accountDirectory(JSON.parse(env.ACCOUNT_LINKS), {
+            singleBrowserOwner: true,
+          }),
+        }
       : {}),
     client: env.AGENT_CLIENT,
     agentKeys: JSON.parse(env.AGENT_JWKS),
@@ -140,7 +144,11 @@ export default {
           compile(examples),
         );
         trace?.published(current, request);
-        return await unified(current, env, await authorities(env))(request, trace);
+        return await unified(
+          current,
+          env,
+          await authorities(env),
+        )(request, trace);
       } catch {
         return Response.json(
           { error: "unavailable" },

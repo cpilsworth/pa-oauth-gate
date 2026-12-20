@@ -41,6 +41,22 @@ The Auth0 issuer must match discovery exactly, including the trailing slash. Thi
 
 To demonstrate access to order O42, add ACCOUNT_LINKS to the external secrets file. Supply JSON following the [directory example](../../docs/cloudflare-eds.md#account-and-issuer-configuration). Use the configured Auth0 issuer and browser client, the verified subject of your chosen demo user, and account C1. Include rows for the smoke client `https://smoke.invalid/client.json` with subjects C1 and C2 mapped to their respective accounts. No real user is linked by default. The setting applies to both channels.
 
+### Check which account is active
+
+Open [Current sign-in](https://pa-oauth-gate.cpilsworth.workers.dev/.auth/session) in the browser that made the order request. The Worker checks its own session and shows only the sign-in time and a masked subject suffix. Use **Switch account** to revoke the current Worker session before requesting a new Auth0 login. Changing an identity in another application does not replace this session.
+
+For this demo, configure only one browser subject per customer for the same issuer and client. If multiple distinct browser subjects map to C1, the Worker denies all of those browser links. Agent links use a separate channel. Check the private directory against the full verified subject when setting up the owner. Never use a displayed suffix for authorisation.
+
+Check the following cases using two separate browser profiles.
+
+| Signed-in browser | GET /api/orders/O42 | /orders and /orders/o42 |
+| --- | --- | --- |
+| C1 owner | 200 D11 | Order page |
+| Other or unlinked customer | 403 D07 | 403 before the EDS request |
+| Signed out | 401 | Login redirect |
+
+The retail example protects the single O42 history, detail and cancellation pages with the same read policy as the API. Cancellation still requires separate authorisation. A decision-only response contains no order data. EDS sample rows are static and the Worker protects only traffic routed through it. Keep real customer data out of authored content, including page titles, fragments and indexes.
+
 ## Agent negotiation logs
 
 Workers Logs are enabled in this configuration. After deployment, follow the [agent log guide](../../docs/agent-logs.md) to inspect a signed exchange. Set the Worker text binding `AGENT_LOGS` to `off` to disable these events.

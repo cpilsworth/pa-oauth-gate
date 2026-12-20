@@ -48,10 +48,31 @@ export class OidcClient {
     return this.startLogin(req, new URL(path, url), session.jti);
   }
 
+  async switchAccount(req: Request, url: URL): Promise<Response> {
+    if (req.method !== "POST") return errorResponse(405, "method_not_allowed");
+    if (
+      req.headers.get("origin") !== url.origin ||
+      !isSameOriginRequest(req, url)
+    )
+      return errorResponse(403, "forbidden");
+    // A cancelled or failed switch must not silently retain the previous login.
+    const session = await readSession(req, this.config);
+    if (session) await revokeSession(session, this.config);
+    const response = await this.startLogin(
+      req,
+      new URL("/.auth/session", url),
+      undefined,
+      true,
+    );
+    response.headers.append("set-cookie", clearSessionCookie());
+    return response;
+  }
+
   async startLogin(
     _req: Request,
     url: URL,
     elevate?: string,
+    switchAccount = false,
   ): Promise<Response> {
     const discovery = await getDiscovery(this.config);
     const state = randomState();
@@ -66,8 +87,8 @@ export class OidcClient {
     authorize.searchParams.set("nonce", nonce);
     authorize.searchParams.set("code_challenge", pkce.challenge);
     authorize.searchParams.set("code_challenge_method", pkce.method);
+    if (switchAccount || elevate) authorize.searchParams.set("prompt", "login");
     if (elevate) {
-      authorize.searchParams.set("prompt", "login");
       authorize.searchParams.set("max_age", "0");
       authorize.searchParams.set(
         "acr_values",

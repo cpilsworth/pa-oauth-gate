@@ -1,15 +1,17 @@
 import type { Negotiation } from "./protocol/negotiation";
 import { z } from "zod";
 import type { DemoConfig, Action } from "./services/retail-demo";
-import site from "./browser";
+import site, { type PageCheck } from "./browser";
 import {
   clearSessionCookie,
   hasSessionCookie,
   readSession,
+  type ActiveSession,
 } from "./browser/session";
 import { loadConfig } from "./browser/config";
 import { gateway, type Config } from "./protocol/resource";
-import type { UserId } from "./domain";
+import { decide } from "./policy";
+import type { Actor, UserId } from "./domain";
 import type { Publication } from "./publishing/profile";
 import { route } from "./byo-cdn";
 import { stateClient, type Namespace } from "./state";
@@ -146,6 +148,74 @@ export function unified(
       ...sessions.get(req),
     });
   };
+  async function direct(
+    req: Request,
+    session: ActiveSession,
+  ): Promise<Extract<Actor, { kind: "direct" }> | "unlinked"> {
+    const account = authority.account
+      ? await authority.account({
+          channel: "browser",
+          issuer,
+          client: env.CLIENT_ID,
+          subject: session.sub,
+        })
+      : (session.sub as UserId);
+    if (!account) return "unlinked";
+    const mfaAt = session.mfaAt;
+    sessions.set(req, {
+      sessionExpiry: session.exp,
+      ...(typeof mfaAt === "number" ? { mfaAt } : {}),
+    });
+    const age =
+      typeof mfaAt === "number"
+        ? Math.floor(Date.now() / 1000) - mfaAt
+        : Number.NaN;
+    return {
+      kind: "direct",
+      account,
+      session: session.jti,
+      fresh: Number.isSafeInteger(mfaAt) && age >= 0 && age < 300,
+    };
+  }
+
+  // The retail example authors one order in EDS, including its history row.
+  // Gate the HTML and its representations before fetching any of that markup.
+  const order = publication.registry.match("GET", "/api/orders/O42");
+  function pageCheck(req: Request): PageCheck | undefined {
+    if (!publication.profile.services.includes("retail")) return;
+    const path = new URL(req.url).pathname.toLowerCase();
+    const relative = path.startsWith(contentRoot)
+      ? path.slice(contentRoot.length - 1)
+      : path;
+    if (!/^\/(?:account\/)?orders(?:[./]|$)/.test(relative)) return;
+    return async (session) => {
+      if (
+        !/^\/(?:account\/)?orders(?:\/(?:index|o42(?:\/cancel)?))?(?:\.plain\.html|\.html|\.json)?\/?$/.test(
+          relative,
+        )
+      )
+        return "deny";
+      if (
+        !order ||
+        order.service !== "retail" ||
+        order.operation.id !== "read" ||
+        order.operation.ownership !== "required" ||
+        !authority.resolve
+      )
+        return "unavailable";
+      const actor = await direct(req, session);
+      if (actor === "unlinked") return "deny";
+      const record = await authority.resolve(order, actor.account);
+      if (!record) return "deny";
+      const rule = decide(order.operation, actor, {
+        ...record,
+        scopes: [],
+        validToken: true,
+      });
+      if (rule === "D01") return "unavailable";
+      return rule === "D11" ? "allow" : "deny";
+    };
+  }
   const poppy = gateway({
     ...authority,
     ...(demo ? { retail } : {}),
@@ -172,31 +242,7 @@ export function unified(
         if (hasSessionCookie(req)) stale.add(req);
         return null;
       }
-      // Sessions without a step-up record (mfaAt null) are never fresh.
-      const account = authority.account
-        ? await authority.account({
-            channel: "browser",
-            issuer,
-            client: env.CLIENT_ID,
-            subject: session.sub,
-          })
-        : (session.sub as UserId);
-      if (!account) return "unlinked";
-      const mfaAt = session.mfaAt;
-      sessions.set(req, {
-        sessionExpiry: session.exp,
-        ...(typeof mfaAt === "number" ? { mfaAt } : {}),
-      });
-      const age =
-        typeof mfaAt === "number"
-          ? Math.floor(Date.now() / 1000) - mfaAt
-          : Number.NaN;
-      return {
-        kind: "direct",
-        account,
-        session: session.jti,
-        fresh: Number.isSafeInteger(mfaAt) && age >= 0 && age < 300,
-      };
+      return direct(req, session);
     },
   });
   const api = async (req: Request, trace?: Negotiation) => {
@@ -208,7 +254,9 @@ export function unified(
     route(request, {
       SITE_ORIGIN: origin,
       CONTENT_ROOT: contentRoot,
-      pages: { fetch: async (req) => site.fetch(req, browserEnv) },
+      pages: {
+        fetch: async (req) => site.fetch(req, browserEnv, pageCheck(req)),
+      },
       api: { fetch: (req) => api(req, trace) },
     });
 }
