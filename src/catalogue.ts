@@ -9,8 +9,6 @@ export const model = {
       "Owned by the OAuth issuer and grant store. The gateway relies on it as a stated obligation.",
     service:
       "Owned by the business service. The gateway relies on it as a stated obligation.",
-    unimplemented:
-      "Modelled but not implemented. The gateway gives the fallback named by the deciding rule.",
   },
   machines: [
     {
@@ -149,7 +147,7 @@ export const model = {
           guard: "operation requires stronger evidence",
           target: "Elevating",
           effect: "Issue bound challenge",
-          owner: "unimplemented",
+          owner: "gateway",
         },
         {
           id: "H07",
@@ -158,7 +156,7 @@ export const model = {
           guard: "same account and valid fresh proof",
           target: "In",
           effect: "Update assurance",
-          owner: "unimplemented",
+          owner: "gateway",
         },
         {
           id: "H08",
@@ -167,7 +165,7 @@ export const model = {
           guard: "original session still valid",
           target: "In",
           effect: "Keep old assurance and refuse operation",
-          owner: "unimplemented",
+          owner: "gateway",
         },
         {
           id: "H09",

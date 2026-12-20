@@ -146,6 +146,7 @@ export interface LoginState {
   nonce: string;
   verifier: string;
   returnTo: string;
+  stepUp?: { session: string; started: number };
   exp: number;
 }
 

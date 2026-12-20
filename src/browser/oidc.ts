@@ -9,6 +9,7 @@ import {
   readStateCookie,
   requireMarker,
   revokeSession,
+  takeSessionIdToken,
 } from "./session";
 import { timingSafeEqual } from "./encoding";
 import { errorResponse, requestId } from "./http";
@@ -26,7 +27,32 @@ export class OidcClient {
     this.config = config;
   }
 
-  async startLogin(_req: Request, url: URL): Promise<Response> {
+  async stepUp(req: Request, url: URL): Promise<Response> {
+    const error = (status: number, code: string) =>
+      errorResponse(status, code, { requestId: requestId(req) });
+    if (req.method !== "POST") return error(405, "method_not_allowed");
+    if (
+      req.headers.get("origin") !== url.origin ||
+      !isSameOriginRequest(req, url)
+    )
+      return error(403, "forbidden");
+    const session = await readSession(req, this.config);
+    if (!session) return error(401, "login_required");
+    const path = url.searchParams.get("returnTo") ?? "/account/security";
+    if (
+      !/^\/(?:account(?:\/security)?|orders(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?)?)$/.test(
+        path,
+      )
+    )
+      return error(400, "bad_request");
+    return this.startLogin(req, new URL(path, url), session.jti);
+  }
+
+  async startLogin(
+    _req: Request,
+    url: URL,
+    elevate?: string,
+  ): Promise<Response> {
     const discovery = await getDiscovery(this.config);
     const state = randomState();
     const nonce = randomNonce();
@@ -40,11 +66,27 @@ export class OidcClient {
     authorize.searchParams.set("nonce", nonce);
     authorize.searchParams.set("code_challenge", pkce.challenge);
     authorize.searchParams.set("code_challenge_method", pkce.method);
+    if (elevate) {
+      authorize.searchParams.set("prompt", "login");
+      authorize.searchParams.set("max_age", "0");
+      authorize.searchParams.set(
+        "acr_values",
+        "http://schemas.openid.net/pape/policies/2007/06/multi-factor",
+      );
+    }
     const stateCookie = await mintStateCookie(
       {
         state,
         nonce,
         verifier: pkce.verifier,
+        ...(elevate
+          ? {
+              stepUp: {
+                session: elevate,
+                started: Math.floor(Date.now() / 1000),
+              },
+            }
+          : {}),
         returnTo: url.pathname + url.search,
       },
       this.config,
@@ -129,7 +171,33 @@ export class OidcClient {
     // H04: rotate. Revoke any session the browser already holds before minting the
     // new one. If the state store is down this throws and no new session is minted.
     const previous = await readSession(req, this.config);
-    if (previous) await revokeSession(previous, this.config);
+    if (saved.stepUp) {
+      const now = Math.floor(Date.now() / 1000);
+      const at = claims.auth_time;
+      if (
+        !previous ||
+        previous.jti !== saved.stepUp.session ||
+        previous.sub !== claims.sub ||
+        !Array.isArray(claims.amr) ||
+        !claims.amr.includes("mfa") ||
+        typeof at !== "number" ||
+        !Number.isSafeInteger(at) ||
+        at < saved.stepUp.started ||
+        at > now ||
+        now - at >= 300
+      )
+        return fail(req, 403, "mfa_required", "step_up_failed");
+      // Only one concurrent challenge may rotate this login.
+      if (
+        !(await requireMarker(this.config)(
+          "logout",
+          previous.jti,
+          previous.exp,
+        ))
+      )
+        return fail(req, 403, "mfa_required", "session_ended");
+      await takeSessionIdToken(previous, this.config);
+    } else if (previous) await revokeSession(previous, this.config);
 
     const sessionCookie = await mintSessionCookie(claims, this.config, idToken);
     const headers = new Headers({

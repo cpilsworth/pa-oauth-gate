@@ -869,7 +869,8 @@ function gateway(c) {
         return json({ error: "unavailable" }, 503);
       }
     }
-    const match = registry.match(req.method, url.pathname);
+    const management = c.retail && req.method === "POST" && url.pathname === "/api/account/security";
+    const match = registry.match(management ? "GET" : req.method, url.pathname);
     trace?.matched(match);
     const op = match?.operation, challenge = op ? required(op).join(" ") : "";
     const mode = channel(req, c.origin);
@@ -966,6 +967,11 @@ function gateway(c) {
         validToken,
         scopes: scopes2
       });
+      if (c.retail && match.service === "retail" && actor2.kind !== "guest" && (rule === "D11" || rule === "D10")) {
+        const response = await c.retail(req, match, actor2);
+        if (response.ok) trace?.result({ rule });
+        return response;
+      }
       switch (rule) {
         case "D01":
           return json({ rule, error: "unavailable" }, 503);

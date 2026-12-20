@@ -6,7 +6,7 @@ This project models how a company can serve customers directly through OpenID Co
 
 The [single Worker](examples/cloudflare/worker.ts) combines OIDC login, EDS delivery and signed agent requests. Browser sessions and delegated grants use the same business routes and [decision rules](src/policy.ts) as the order model. The [integration tests](test/protocol.test.ts) compare HTTP outcomes against the executable FSM.
 
-See the [configuration and verification guide](docs/cloudflare-eds.md). This reference implementation returns policy decisions. Business writes and live grant management require trusted service adapters.
+See the [configuration and verification guide](docs/cloudflare-eds.md). Default deployments return policy decisions. The [opt-in synthetic retail service](docs/retail-demo.md) adds order reads, approval and local disconnection. Live fulfilment and issuer grant management require trusted adapters.
 
 ## Follow a personal agent session
 
@@ -74,10 +74,9 @@ Each catalogue rule has an `owner`. The runtime is held to the gateway rules. Th
 
 | Owner | Rules | What holds it |
 |---|---|---|
-| gateway | A01–A08, D01–D11, H01–H05, H09 | This Worker. A grid test drives the real Worker and the catalogue's decision function over every caller, operation and outage, and witnesses each A and D rule over HTTP. The [conformance suite](test/gate-conformance) covers login, callback and logout |
+| gateway | A01–A08, D01–D11, H01–H09 | This Worker. A grid test drives the real Worker and the catalogue's decision function over every caller, operation and outage, and witnesses each A and D rule over HTTP. The [conformance suite](test/gate-conformance) covers login, callback and logout |
 | issuer | G01–G09 | The OAuth issuer and grant store, through `active(token)`. See the [integration steps](docs/protocols.md) |
 | service | T01–T11 | The business service, through `commitGuard` and a durable store. See [prepare, approve and commit](docs/service-contracts.md#prepare-approve-and-commit) |
-| unimplemented | H06–H08 | Step-up challenges. D09 returns 403 mfa_required instead |
 
 These checks are tests, not proofs. Nothing here model-checks the catalogue or proves that the Worker refines it.
 

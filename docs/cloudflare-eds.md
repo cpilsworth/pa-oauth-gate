@@ -4,7 +4,7 @@ One [Worker](../examples/cloudflare/worker.ts) serves the selected business prof
 
 | Path | Handling |
 |---|---|
-| `/.auth/callback`, `/.auth/logout` | OIDC code exchange with PKCE and POST logout |
+| `/.auth/callback`, `/.auth/logout`, `/.auth/step-up` | OIDC code exchange with PKCE, logout and step-up |
 | `/.well-known/poppy.json`, `/.well-known/oauth-protected-resource`, `/openapi.json`, `/poppy/skills/*` | Public GET and HEAD without forwarded credentials |
 | `/poppy/tasks` | Signed agent session without a cookie or bearer token |
 | `/api/*` | Direct browser, guest or delegated agent evaluated against one service registry |
@@ -16,7 +16,7 @@ For `GET /api/orders/O42`, an unauthenticated browser receives 401. A signed-in 
 
 For `POST /api/orders/O42/cancel`, a browser must send the exact site Origin and have recent MFA. The sample accepts an issuer-verified `amr` containing `mfa` with `auth_time` less than 300 seconds old. Verify that the provider associates that timestamp with the MFA event. The agent needs `orders:cancel`. Both receive a pending decision until confirmation. A 202 response does not enqueue or execute an order change.
 
-The [decision function](../src/policy.ts) is shared with the order FSM. The [transaction guard](../src/services/transaction.ts) rechecks ownership, policy, approval expiry and binding to the browser login or agent grant. A business service must load current authority and consume confirmation in the same transaction as a write. The sample Worker only returns decisions. There is no live MFA prompt, confirmation UI or fulfilment service. Step-up rules H06–H08 are modelled but unimplemented, so D09 returns 403 mfa_required.
+The [decision function](../src/policy.ts) is shared with the order FSM. The [transaction guard](../src/services/transaction.ts) rechecks ownership, policy, approval expiry and binding to the browser login or agent grant. A business service must load current authority and consume confirmation in the same transaction as a write. D09 returns 403 mfa_required. The browser can then initiate H06–H08 via a same-origin POST to `/.auth/step-up`. The [synthetic retail service](retail-demo.md) adds explicit approval and a local order write behind a deployment flag.
 
 ## Configure a demonstration
 

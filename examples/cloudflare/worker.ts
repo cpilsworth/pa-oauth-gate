@@ -8,7 +8,7 @@ import type { Scope, UserId } from "../../src/domain";
 import snapshot from "../eds/release/private/inputs.json";
 export { GateState } from "../../src/state";
 
-// Reference decisions only. Replace the two lookups with authoritative business data.
+// Synthetic inputs only. Replace both lookups for a live integration.
 const records = z.object({
   grants: z.array(
     z.object({
@@ -40,13 +40,60 @@ interface Env extends BrowserEnv {
   AGENT_JWKS: string;
   ISSUER_JWKS: string;
   DEMO_RECORDS?: string;
+  RETAIL_DEMO?: string;
   ACCOUNT_LINKS?: string;
 }
-function authorities(env: Env): Authorities {
+async function authorities(env: Env): Promise<Authorities> {
   const data = records.parse(
     JSON.parse(env.DEMO_RECORDS ?? '{"grants":[],"resources":[]}'),
   );
+  let demo: Authorities["demo"];
+  if (env.RETAIL_DEMO === "true") {
+    const rows = data.resources.filter((r) => r.service === "retail");
+    const get = (id: string) => rows.find((r) => r.operation === id);
+    if (
+      !env.ACCOUNT_LINKS ||
+      rows.length !== 3 ||
+      !["read", "cancel", "security"].every((id) => {
+        const r = get(id);
+        return (
+          r?.owner === "C1" &&
+          (id === "security"
+            ? Object.keys(r.params).length === 0
+            : r.params.orderId === "O42" && Object.keys(r.params).length === 1)
+        );
+      })
+    )
+      throw Error(
+        "Demo requires a linked customer and a consistent O42 fixture",
+      );
+    const grants = data.grants.filter((g) => g.client === env.AGENT_CLIENT);
+    if (
+      new Set(grants.map((g) => JSON.stringify([g.account, g.id, g.version])))
+        .size !== grants.length
+    )
+      throw Error("Ambiguous demo grant");
+    const policy = JSON.stringify([
+      env.ACCOUNT_LINKS,
+      env.AGENT_CLIENT,
+      env.CLIENT_ID,
+      rows,
+      examples.find((s) => s.id === "retail"),
+    ]);
+    const hash = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(policy),
+    );
+    demo = {
+      grants,
+      facts: get("cancel")!.facts,
+      policyVersion: Array.from(new Uint8Array(hash), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join(""),
+    };
+  }
   return {
+    ...(demo ? { demo } : {}),
     ...(env.ACCOUNT_LINKS !== undefined
       ? { account: accountDirectory(JSON.parse(env.ACCOUNT_LINKS)) }
       : {}),
@@ -93,7 +140,7 @@ export default {
           compile(examples),
         );
         trace?.published(current, request);
-        return await unified(current, env, authorities(env))(request, trace);
+        return await unified(current, env, await authorities(env))(request, trace);
       } catch {
         return Response.json(
           { error: "unavailable" },

@@ -1,3 +1,10 @@
+import {
+  retailSchema,
+  retailTransaction,
+  revoked,
+  type RetailRequest,
+  type DemoGrant,
+} from "./services/retail-demo";
 import type { Config } from "./protocol/resource";
 // Idle pins become tombstones, then expire without extending on rejected requests.
 export const idleSeconds = 24 * 60 * 60,
@@ -5,9 +12,11 @@ export const idleSeconds = 24 * 60 * 60,
 const sweepMs = 60 * 60 * 1000;
 type Evidence = Parameters<Config["accept"]>[0];
 type Command =
+  | { kind: "retail"; input: RetailRequest }
+  | { kind: "disconnected"; grant: DemoGrant }
   | { kind: "agent"; input: Evidence }
   | { kind: "consume" | "logout" | "revoked"; id: string; until: number };
-interface Storage {
+export interface Storage {
   sql: {
     exec(
       query: string,
@@ -29,6 +38,7 @@ export class GateState {
   private storage: Storage;
   constructor(ctx: { storage: Storage }) {
     this.storage = ctx.storage;
+    retailSchema(this.storage.sql);
     this.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS markers(k TEXT PRIMARY KEY, expiry INTEGER)",
     );
@@ -62,6 +72,7 @@ export class GateState {
   }
   private sweep(now: number) {
     const { sql } = this.storage;
+    sql.exec("DELETE FROM demo_pending WHERE expires<=?", now);
     sql.exec("DELETE FROM markers WHERE expiry <= ?", now);
     // Remove the account and agent ID as soon as an active pin expires.
     sql.exec(
@@ -101,6 +112,8 @@ export class GateState {
     this.sweep(now);
     const seen = (key: string) =>
       [...sql.exec("SELECT k FROM markers WHERE k=?", key)].length > 0;
+    if (cmd.kind === "retail") return retailTransaction(sql, cmd.input, now);
+    if (cmd.kind === "disconnected") return revoked(sql, cmd.grant);
     if (cmd.kind !== "agent") {
       const key = (cmd.kind === "consume" ? "login:" : "logout:") + cmd.id;
       if (cmd.kind === "revoked") return seen(key);
@@ -160,6 +173,31 @@ export function stateClient(ns: Namespace, partition: string) {
   };
   return {
     accept,
+    async disconnected(grant: DemoGrant) {
+      const result = await run({ kind: "disconnected", grant });
+      if (typeof result !== "boolean") throw Error("Bad grant response");
+      return result;
+    },
+    async retail(input: RetailRequest) {
+      const value = await run({ kind: "retail", input });
+      if (
+        !value ||
+        typeof value !== "object" ||
+        !("status" in value) ||
+        typeof value.status !== "number" ||
+        !("body" in value)
+      )
+        throw Error("Bad retail response");
+      return Response.json(value.body, {
+        status: value.status,
+        headers: {
+          "cache-control": "private, no-store",
+          ...(value.status === 401 && input.actor.kind === "agent"
+            ? { "www-authenticate": 'Bearer error="invalid_token"' }
+            : {}),
+        },
+      });
+    },
     async marker(
       kind: "consume" | "logout" | "revoked",
       id: string,
