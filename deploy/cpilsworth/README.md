@@ -13,11 +13,13 @@ Configure [GitHub Actions secrets and variables](https://github.com/cpilsworth/p
 | `CLOUDFLARE_API_TOKEN` | Actions secret | Cloudflare API token scoped to the target account with Workers Scripts Edit permission |
 | `CLOUDFLARE_ACCOUNT_ID` | Actions variable or secret | The account containing the existing Worker. A variable takes precedence. |
 
-The deployment job checks out the verified commit, installs both lockfiles and builds the committed retail release with the Cloudflare CLI. Only the upload step receives Cloudflare credentials. It uses the validated build, disables resource provisioning and records the Git commit SHA on the Worker version.
+The deployment job checks out the verified commit, installs both lockfiles and builds the committed retail release with the Cloudflare CLI. Only the upload step receives Cloudflare credentials. It uses the validated build, disables resource provisioning and records the Git commit SHA on the Worker version. A separate step checks the public OAuth resource and exact issuer against the build, including any trailing slash. A failed metadata check after upload does not roll back the Worker.
 
 Keep `OIDC_CLIENT_SECRET`, `SESSION_HMAC_KEY` and any `ACCOUNT_LINKS` on the Worker as **secrets**. The pipeline preserves existing Cloudflare secrets and never copies them into GitHub. For a new Worker, complete the initial setup below first. Keep non-secret binding changes in [cloudflare.config.ts](cloudflare.config.ts) because a deployment can replace dashboard-only variables. Deploying this Worker does not publish EDS pages or enable the opt-in retail service.
 
 If a deployment fails because a credential is missing, add it and use **Re-run failed jobs** on the latest push to `main`. Check the deployment job and the Worker version message for the commit SHA.
+
+If Cloudflare reports a configuration conflict, the credentials check has already passed. Compare the dashboard diff with [cloudflare.config.ts](cloudflare.config.ts). Keep any intended dashboard changes in the repository. For a reviewed one-time override, check that the Worker has no active traffic split and run `npx cf deploy --no-provision --force` from this directory on the verified commit with both lockfiles installed. Leave automatic deployments in strict mode.
 
 ## Manual setup and deployment
 
