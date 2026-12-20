@@ -47,6 +47,7 @@ async function handleRequest(
   // Gate-owned routes first (exact match on the raw path).
   if (url.pathname === config.routes.callback)
     return oidc.handleCallback(request, url);
+  if (url.pathname === "/.auth/step-up") return oidc.stepUp(request, url);
   if (url.pathname === config.routes.logout)
     return oidc.handleLogout(request, url);
 

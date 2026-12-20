@@ -1,4 +1,6 @@
 import type { Negotiation } from "./protocol/negotiation";
+import { z } from "zod";
+import type { DemoConfig, Action } from "./services/retail-demo";
 import site from "./browser";
 import {
   clearSessionCookie,
@@ -15,7 +17,61 @@ import { stateClient, type Namespace } from "./state";
 export type Authorities = Pick<
   Config,
   "client" | "agentKeys" | "issuerKeys" | "account" | "resolve" | "active"
->;
+> & { demo?: DemoConfig };
+const management = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("revoke"),
+    id: z.string().min(1).max(128),
+    version: z.int(),
+  }),
+  z.strictObject({ kind: z.enum(["approve", "deny"]), id: z.uuid() }),
+]);
+const proposal = z.strictObject({
+  reason: z.string().trim().max(160).default(""),
+});
+async function parseAction(
+  req: Request,
+  op: string,
+  agent: boolean,
+): Promise<Action | null> {
+  if (op === "read" && req.method === "GET") return { kind: "read" };
+  if (op === "security" && req.method === "GET") return { kind: "list" };
+  if (req.method !== "POST") return null;
+  if (op === "cancel" && !req.body) return { kind: "propose", reason: "" };
+  // Only the path is signed. No agent-supplied fields determine this command.
+  if (
+    agent ||
+    req.headers.get("content-type")?.split(";")[0]?.trim() !==
+      "application/json"
+  )
+    return null;
+  if (!req.body) return null;
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0,
+    text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 2048) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(text + decoder.decode());
+  } catch {
+    return null;
+  }
+  if (op === "security") return management.safeParse(body).data ?? null;
+  const data = proposal.safeParse(body).data;
+  return op === "cancel" && data
+    ? { kind: "propose", reason: data.reason }
+    : null;
+}
 export interface BrowserEnv {
   AGENT_LOGS?: string;
   GATE_STATE: Namespace;
@@ -57,8 +113,54 @@ export function unified(
   // Requests whose session cookie was present but invalid (A02): the API answers
   // them as a guest, and the response must also clear the stale cookie.
   const stale = new WeakSet<Request>();
+  const sessions = new WeakMap<
+    Request,
+    { sessionExpiry: number; mfaAt?: number }
+  >();
+  const demo = authority.demo;
+  const cancel = publication.registry.match("POST", "/api/orders/O42/cancel");
+  if (
+    demo &&
+    (!authority.account ||
+      !cancel ||
+      cancel.service !== "retail" ||
+      publication.profile.services.length !== 1)
+  )
+    throw Error("Retail demo configuration invalid");
+  const retail: Config["retail"] = async (req, match, actor) => {
+    if (!demo || !cancel) throw Error("Demo unavailable");
+    if (match.operation.id !== "security" && match.params.orderId !== "O42")
+      return Response.json({ error: "not_found" }, { status: 404 });
+    const action = await parseAction(
+      req,
+      match.operation.id,
+      actor.kind === "agent",
+    );
+    if (!action)
+      return Response.json({ error: "bad_request" }, { status: 400 });
+    return state.retail({
+      ...demo,
+      actor,
+      cancel,
+      action,
+      ...sessions.get(req),
+    });
+  };
   const poppy = gateway({
     ...authority,
+    ...(demo ? { retail } : {}),
+    async active(token) {
+      const scopes = await authority.active(token);
+      if (!demo || !scopes) return scopes;
+      const g = demo.grants.find(
+        (g) =>
+          g.id === token.grant &&
+          g.account === token.account &&
+          g.client === token.client &&
+          g.version === token.version,
+      );
+      return g && !(await state.disconnected(g)) ? scopes : null;
+    },
     publication,
     origin,
     issuer,
@@ -81,6 +183,10 @@ export function unified(
         : (session.sub as UserId);
       if (!account) return "unlinked";
       const mfaAt = session.mfaAt;
+      sessions.set(req, {
+        sessionExpiry: session.exp,
+        ...(typeof mfaAt === "number" ? { mfaAt } : {}),
+      });
       const age =
         typeof mfaAt === "number"
           ? Math.floor(Date.now() / 1000) - mfaAt

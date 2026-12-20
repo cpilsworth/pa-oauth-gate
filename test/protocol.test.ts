@@ -1026,6 +1026,203 @@ test("different verified subjects resolve to one customer before owner, grant an
 });
 
 import worker from "../examples/cloudflare/worker";
+const accountPath = "/api/account/security";
+async function retailFixture() {
+  const { env, cookie } = await setupUnified();
+  const grant = {
+    account: owner,
+    client,
+    id: "G1",
+    version: 1,
+    scopes: ["orders:read", "orders:cancel"],
+    expires: now() + 900,
+  };
+  const records = {
+    grants: [grant],
+    resources: ["read", "cancel", "security"].map((operation) => ({
+      service: "retail",
+      operation,
+      owner,
+      params: operation === "security" ? {} : { orderId: "O42" },
+      facts: { revision: 1 },
+    })),
+  };
+  const vars = {
+    ...env,
+    SITE_ORIGIN: origin,
+    OIDC_ISSUER: issuer,
+    RETAIL_DEMO: "true",
+    AGENT_CLIENT: client,
+    AGENT_JWKS: JSON.stringify(agentKeys),
+    ISSUER_JWKS: JSON.stringify(issuerKeys),
+    ACCOUNT_LINKS: JSON.stringify([
+      {
+        channel: "browser",
+        issuer,
+        client: "web",
+        subject: "alice",
+        account: owner,
+      },
+      {
+        channel: "agent",
+        issuer,
+        client,
+        subject: "delegated",
+        account: owner,
+      },
+      {
+        channel: "browser",
+        issuer,
+        client: "web",
+        subject: "bob",
+        account: "C2",
+      },
+    ]),
+    DEMO_RECORDS: JSON.stringify(records),
+  };
+  const handle = (req: Request) => worker.fetch(req, vars);
+  const login = await cookie("alice", 0);
+  const web = (path: string, body?: object, held = login, site = origin) =>
+    handle(
+      new Request(origin + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          origin: site,
+          cookie: held,
+          "content-type": "application/json",
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+  const token = await issue({
+    sub: "delegated",
+    scope: "orders:read orders:cancel",
+  });
+  const agent = async (path: string) => handle(await request(path, token));
+  const manage = (body?: object, held = login) => web(accountPath, body, held);
+  return { handle, agent, web, login, manage, cookie, vars, records, grant };
+}
+test("retail: signed agent proposes, customer confirms once and both channels see the same order", async () => {
+  const { agent, manage, web } = await retailFixture();
+  const propose = () => agent("/api" + cancel);
+  const first = await propose();
+  expect(first.status).toBe(202);
+  const { approval } = await first.json();
+  expect(approval).toMatchObject({
+    requestedBy: "agent",
+    client,
+    order: { id: "O42", status: "Packed" },
+  });
+  expect((await (await propose()).json()).approval).toEqual(approval);
+  expect((await (await manage()).json()).approvals).toEqual([approval]);
+  expect((await agent(accountPath)).status).toBe(403);
+  expect((await (await web("/api" + order)).json()).order.status).toBe(
+    "Packed",
+  );
+  const confirm = () => manage({ kind: "approve", id: approval.id });
+  const results = await Promise.all([confirm(), confirm()]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect((await (await agent("/api" + order)).json()).order.status).toBe(
+    "Cancelled",
+  );
+  expect((await (await web("/api" + order)).json()).order.status).toBe(
+    "Cancelled",
+  );
+  expect((await propose()).status).toBe(409);
+  expect((await (await manage()).json()).approvals).toEqual([]);
+});
+test("retail: direct approval is bound to the same MFA login, with strict origin and JSON input", async () => {
+  const { web, manage, cookie } = await retailFixture();
+  const path = "/api" + cancel;
+  const stale = await cookie("alice", 301);
+  expect((await web(path, {}, stale)).status).toBe(403);
+  expect((await web(path, { account: "C1" })).status).toBe(400);
+  const { approval } = await (await web(path, { reason: "Wrong size" })).json();
+  expect(approval.reason).toBe("Wrong size");
+  const accept = { kind: "approve", id: approval.id };
+  expect((await manage(accept, await cookie("bob", 0))).status).toBe(403);
+  expect((await manage(accept, await cookie("alice", 0))).status).toBe(404);
+  expect((await manage(accept, stale)).status).toBe(403);
+  expect((await manage({ ...accept, assurance: "mfa" })).status).toBe(400);
+  expect(
+    (await web(accountPath, accept, undefined, "https://wrong.example")).status,
+  ).toBe(403);
+  expect((await manage(accept)).status).toBe(200);
+});
+test("retail: denial and revocation invalidate pending requests and stop further delegated reads", async () => {
+  const { agent, manage, web } = await retailFixture();
+  const propose = async () =>
+    (await (await agent("/api" + cancel)).json()).approval.id;
+  const id = await propose();
+  expect((await manage({ kind: "deny", id })).status).toBe(200);
+  expect((await manage({ kind: "approve", id })).status).toBe(404);
+  const another = await propose();
+  expect(another).not.toBe(id);
+  expect((await manage({ kind: "revoke", id: "G1", version: 2 })).status).toBe(
+    404,
+  );
+  expect((await manage({ kind: "revoke", id: "G1", version: 1 })).status).toBe(
+    200,
+  );
+  expect((await manage({ kind: "approve", id: another })).status).toBe(404);
+  expect((await agent("/api" + order)).status).toBe(401);
+  expect((await agent("/api" + cancel)).status).toBe(401);
+  expect(await (await manage()).json()).toMatchObject({
+    grants: [],
+    approvals: [],
+  });
+  expect((await (await web("/api" + order)).json()).order.status).toBe(
+    "Packed",
+  );
+});
+test("retail: changed order facts or scoped authority retire a proposal permanently", async () => {
+  const { agent, manage, vars, records, grant } = await retailFixture();
+  const before = vars.DEMO_RECORDS;
+  for (const change of [
+    () => {
+      records.resources[1]!.facts.revision++;
+    },
+    () => {
+      grant.scopes.pop();
+    },
+    () => {
+      grant.expires = now() - 1;
+    },
+  ]) {
+    const { approval } = await (await agent("/api" + cancel)).json();
+    change();
+    vars.DEMO_RECORDS = JSON.stringify(records);
+    const confirm = () => manage({ kind: "approve", id: approval.id });
+    expect((await confirm()).status).toBe(409);
+    vars.DEMO_RECORDS = before;
+    expect((await confirm()).status).toBe(404);
+  }
+});
+test("retail: expired requests, unlinked identities and missing configuration cannot commit", async () => {
+  const { agent, manage, web, cookie, vars } = await retailFixture();
+  expect((await manage(undefined, await cookie(owner, 0))).status).toBe(403);
+  const { approval } = await (await agent("/api" + cancel)).json();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime((approval.expires + 1) * 1000);
+    expect(
+      (
+        await manage(
+          { kind: "approve", id: approval.id },
+          await cookie("alice", 0),
+        )
+      ).status,
+    ).toBe(404);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect((await (await web("/api" + order)).json()).order.status).toBe(
+    "Packed",
+  );
+  vars.ACCOUNT_LINKS = "";
+  expect((await web("/api" + order)).status).toBe(503);
+});
+
 async function loggingFixture() {
   const { env, cookie } = await setupUnified();
   const vars = {

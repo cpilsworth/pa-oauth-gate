@@ -463,3 +463,88 @@ describe("handleLogout (P6)", () => {
     expect(loc.searchParams.get("client_id")).toBe("test-client"); // logout still identifies the RP
   });
 });
+
+describe("H06–H08 customer step-up", () => {
+  const origin = "https://www.example.com";
+  const path = "/.auth/step-up?returnTo=/orders/o42/cancel";
+  const session = async () =>
+    (await mintSessionCookie({ sub: "user-123" }, config, null)).split(";")[0]!;
+  async function start(cookie: string, claims: Record<string, unknown> = {}) {
+    const url = new URL(path, origin);
+    const response = await oidc.stepUp(
+      new Request(url, { method: "POST", headers: { cookie, origin } }),
+      url,
+    );
+    expect(response.status).toBe(302);
+    const auth = new URL(response.headers.get("location")!).searchParams;
+    expect(auth.get("prompt")).toBe("login");
+    expect(auth.get("max_age")).toBe("0");
+    expect(auth.get("acr_values")).toContain("multi-factor");
+    const code = crypto.randomUUID();
+    op.issueCode(code, {
+      claims: {
+        nonce: auth.get("nonce"),
+        amr: ["mfa"],
+        auth_time: Math.floor(Date.now() / 1000),
+        ...claims,
+      },
+      codeChallenge: auth.get("code_challenge"),
+    });
+    const cb = new URL(config.redirectUri);
+    cb.searchParams.set("state", auth.get("state")!);
+    cb.searchParams.set("code", code);
+    const login = getSetCookie(response, "__Host-gate_login");
+    return (held = cookie) =>
+      oidc.handleCallback(
+        new Request(cb, {
+          headers: { cookie: held + "; __Host-gate_login=" + login },
+        }),
+        cb,
+      );
+  }
+  it("rotates exactly once after fresh, verified MFA", async () => {
+    const cookie = await session();
+    const callback = await start(cookie);
+    const other = await start(cookie);
+    const result = await callback();
+    expect(result.status).toBe(302);
+    expect(result.headers.get("location")).toBe("/orders/o42/cancel");
+    const next = SESSION_COOKIE + "=" + getSetCookie(result, SESSION_COOKIE);
+    expect(
+      (await readSession(reqFor("/", { cookie: next }), config))?.mfaAt,
+    ).toBeGreaterThan(0);
+    expect(await readSession(reqFor("/", { cookie }), config)).toBeNull();
+    expect((await callback()).status).toBe(400);
+    expect((await other()).status).toBe(403);
+  });
+  it("retains the original session on missing MFA, stale evidence, account or session change", async () => {
+    const cookie = await session();
+    for (const claims of [
+      { amr: ["pwd"] },
+      { auth_time: 1 },
+      { sub: "elsewhere" },
+      { auth_time: Math.floor(Date.now() / 1000) + 600 },
+    ]) {
+      const callback = await start(cookie, claims);
+      expect((await callback()).status).toBe(403);
+    }
+    expect((await (await start(cookie))(await session())).status).toBe(403);
+    expect(
+      (await readSession(reqFor("/", { cookie }), config))?.mfaAt,
+    ).toBeNull();
+  });
+  it("requires an authenticated same-origin POST and restricts return paths", async () => {
+    const cookie = await session();
+    for (const [method, headers, target, status] of [
+      ["GET", { cookie }, path, 405],
+      ["POST", { cookie }, path, 403],
+      ["POST", { origin }, path, 401],
+      ["POST", { origin, cookie }, "/.auth/step-up?returnTo=//elsewhere", 400],
+    ] as const) {
+      const url = new URL(target, origin);
+      expect(
+        (await oidc.stepUp(new Request(url, { method, headers }), url)).status,
+      ).toBe(status);
+    }
+  });
+});

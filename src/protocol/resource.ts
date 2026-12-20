@@ -28,6 +28,11 @@ import { decide } from "../policy";
 import { channel } from "../channel";
 import { retail } from "../services/examples";
 export interface Config {
+  retail?: (
+    req: Request,
+    match: Match,
+    actor: Exclude<Actor, { kind: "guest" }>,
+  ) => Promise<Response>;
   origin: string;
   issuer: string;
   name: string;
@@ -223,7 +228,13 @@ export function gateway(c: Config) {
     }
     // Unknown and channel-prohibited operations are decided (D02) only after
     // the caller has been verified, like every other decision.
-    const match = registry.match(req.method, url.pathname);
+    // The opt-in account command has the same owner, MFA and channel
+    // requirements as the account security view. It is never published to agents.
+    const management =
+      c.retail &&
+      req.method === "POST" &&
+      url.pathname === "/api/account/security";
+    const match = registry.match(management ? "GET" : req.method, url.pathname);
     trace?.matched(match);
     const op = match?.operation,
       challenge = op ? required(op).join(" ") : "";
@@ -337,6 +348,16 @@ export function gateway(c: Config) {
         validToken,
         scopes,
       });
+      if (
+        c.retail &&
+        match.service === "retail" &&
+        actor.kind !== "guest" &&
+        (rule === "D11" || rule === "D10")
+      ) {
+        const response = await c.retail(req, match, actor);
+        if (response.ok) trace?.result({ rule });
+        return response;
+      }
       switch (rule) {
         case "D01":
           return json({ rule, error: "unavailable" }, 503);
