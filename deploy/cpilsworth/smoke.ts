@@ -18,7 +18,7 @@ import type { Actor, Proof, Scope, Token, UserId } from "../../src/domain";
 
 const origin =
     process.argv[2] ?? "https://pa-oauth-gate.cpilsworth.workers.dev",
-  issuer = "https://dev-37naouno.us.auth0.com",
+  issuer = "https://dev-37naouno.us.auth0.com/",
   client = "https://smoke.invalid/client.json";
 const stored = JSON.parse(
   readFileSync(homedir() + "/.config/pa-oauth-gate/smoke-keys.json", "utf8"),
@@ -152,7 +152,7 @@ check(
     !!location.searchParams.get("state"),
     !!location.searchParams.get("nonce"),
   ],
-  [302, issuer, origin + "/.auth/callback", "S256", true, true],
+  [302, new URL(issuer).origin, origin + "/.auth/callback", "S256", true, true],
 );
 const stale = await fetch(browser("/members/", "__Host-gate_session=stale"));
 check(

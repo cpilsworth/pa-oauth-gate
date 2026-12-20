@@ -257,3 +257,18 @@ describe("policy publisher compiler", () => {
     expect(status.errors[0].message).toBe("unknown audience: typo");
   });
 });
+
+it("rejects intersecting globs regardless of authoring order", () => {
+  const rules = [
+    { path: "/catalog/*-sale", tier: "public" },
+    { path: "/catalog/*-vip-*", tier: "protected" },
+  ];
+  for (const order of [rules, [...rules].reverse()]) {
+    const result = compilePolicyRows(order, options());
+    expect(
+      result.errors.some((e) =>
+        e.message.includes("equal-specificity overlap"),
+      ),
+    ).toBe(true);
+  }
+});

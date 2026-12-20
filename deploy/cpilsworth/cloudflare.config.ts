@@ -42,7 +42,7 @@ export default defineConfig({
     },
     env: {
       SITE_ORIGIN: bindings.text(site),
-      OIDC_ISSUER: bindings.text("https://dev-37naouno.us.auth0.com"),
+      OIDC_ISSUER: bindings.text("https://dev-37naouno.us.auth0.com/"),
       CLIENT_ID: bindings.text("IgIFZftc6r4IkUBxGhgfwCBgTQaaMpeO"),
       ORIGIN_HOSTNAME: bindings.text("main--poppy--cpilsworth.aem.live"),
       AGENT_CLIENT: bindings.text(agent),

@@ -39,7 +39,7 @@ export async function getDiscovery(
     `discovery:${config.issuer}`,
     async () => {
       const res = await fetch(
-        `${config.issuer}/.well-known/openid-configuration`,
+        `${config.issuer.replace(/\/$/, "")}/.well-known/openid-configuration`,
         { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
       );
       if (!res.ok) throw new Error(`discovery fetch failed: ${res.status}`);
@@ -58,10 +58,7 @@ function assertValidDiscovery(
   issuer: string,
 ): asserts doc is Discovery {
   if (!isRecord(doc)) throw new Error("discovery document malformed");
-  if (
-    typeof doc.issuer !== "string" ||
-    doc.issuer.replace(/\/$/, "") !== issuer
-  ) {
+  if (typeof doc.issuer !== "string" || doc.issuer !== issuer) {
     throw new Error("discovery issuer mismatch");
   }
   // Endpoints must be https AND share the issuer's origin (M-1). The discovery
@@ -162,10 +159,7 @@ export async function verifyIdToken(
   // --- claims ---
   const now = Math.floor(Date.now() / 1000);
   const skew = 60;
-  if (
-    typeof claims.iss !== "string" ||
-    claims.iss.replace(/\/$/, "") !== config.issuer
-  )
+  if (typeof claims.iss !== "string" || claims.iss !== config.issuer)
     throw new Error("iss mismatch"); // N3
   if (!audienceMatches(claims.aud, config.clientId))
     throw new Error("aud mismatch"); // N4

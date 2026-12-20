@@ -1,3 +1,4 @@
+import { accountDirectory } from "../../src/accounts";
 import { z } from "zod";
 import { compile, examples } from "../../src/services";
 import { publish, type Publication } from "../../src/publishing/profile";
@@ -38,12 +39,16 @@ interface Env extends BrowserEnv {
   AGENT_JWKS: string;
   ISSUER_JWKS: string;
   DEMO_RECORDS?: string;
+  ACCOUNT_LINKS?: string;
 }
 function authorities(env: Env): Authorities {
   const data = records.parse(
     JSON.parse(env.DEMO_RECORDS ?? '{"grants":[],"resources":[]}'),
   );
   return {
+    ...(env.ACCOUNT_LINKS !== undefined
+      ? { account: accountDirectory(JSON.parse(env.ACCOUNT_LINKS)) }
+      : {}),
     client: env.AGENT_CLIENT,
     agentKeys: JSON.parse(env.AGENT_JWKS),
     issuerKeys: JSON.parse(env.ISSUER_JWKS),

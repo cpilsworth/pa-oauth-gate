@@ -16,6 +16,12 @@ npx cf deploy --secrets-file ~/.config/pa-oauth-gate/secrets.env
 
 `cf deploy` builds with Vite and the Cloudflare plugin. It reads [cloudflare.config.ts](cloudflare.config.ts) and needs both installed in this directory. The Worker entry is [examples/cloudflare/worker.ts](../../examples/cloudflare/worker.ts). `SITE_ORIGIN` and `OIDC_ISSUER` override the reviewed profile's placeholder origin and issuer.
 
+## Link the browser customer
+
+The Auth0 issuer must match discovery exactly, including the trailing slash. This deployment and its smoke client use that value. Re-authenticate when migrating from the slashless issuer.
+
+To demonstrate access to order O42, add ACCOUNT_LINKS to the external secrets file. Supply JSON following the [directory example](../../docs/cloudflare-eds.md#account-and-issuer-configuration). Use the configured Auth0 issuer and browser client, the verified subject of your chosen demo user, and account C1. Include rows for the smoke client `https://smoke.invalid/client.json` with subjects C1 and C2 mapped to their respective accounts. No real user is linked by default. The setting applies to both channels.
+
 ## Smoke test
 
 `node smoke.ts` checks the live Worker: discovery documents, page forwarding, the OIDC redirect with PKCE, stale-cookie clearing, every caller × operation API decision against the catalogue's decision function, and the A-machine rejections, replay and session pinning. It exits with 1 on any mismatch.

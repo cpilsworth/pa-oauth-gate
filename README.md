@@ -39,7 +39,7 @@ Run `npm ci` and `npm run verify` with Node 24. For the protocol journeys alone,
 
 ## Phase 3 · Executable specification
 
-A deterministic TypeScript reference model for direct and agent access to order O42. The offline simulator runs the same engine as the tests. Open **dist/Delegated-Access-TS.html** in a browser. Go to step 13 of the first run, select **Disconnect**, then **Step**. The old token fails, no cancellation commits, and **Read in browser** still succeeds.
+A deterministic TypeScript reference model for direct and agent access to order O42. The offline simulator runs the same engine as the tests. Open **dist/Delegated-Access-TS.html** in a browser. Select **Confirm with MFA** in the first run’s event log, select **Disconnect**, then **Step**. The old token fails, no cancellation commits, and **Read in browser** still succeeds.
 
 ## Rebuild and verify
 
@@ -51,7 +51,9 @@ npm run verify
 SEED=421019 npm test
 ```
 
-The optional browser smoke check uses Python Playwright with its installed Chromium or the executable given by CHROMIUM. Run `python3 scripts/browser.py` from this directory after building.
+The [verification workflow](.github/workflows/verify.yml) runs on pull requests and pushes to main. It builds the project, runs both suites, checks both profiles and checks the simulator in Chromium without live credentials. Run `npm run test:conformance` separately for the workerd suite. The [independent properties](test/policy-invariants.test.ts) exercise policy overlap and authoring order. The contract and FSM suites check authority, changes to pending approvals and revocation across retries.
+
+The browser smoke check uses Python Playwright with its installed Chromium or the executable given by CHROMIUM. Run `python3 scripts/browser.py` from this directory after building.
 
 ## Design
 

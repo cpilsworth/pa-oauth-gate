@@ -331,3 +331,90 @@ test("an unreachable grant authority gives D01 only where the token matters", ()
     }),
   ).toBe("D02");
 });
+
+import fc from "fast-check";
+test("an increase in delegated allowance cannot silently release a pending booking", async () => {
+  const match = registry.match("POST", "/bookings/B1/change")!;
+  const scopes = required(match.operation),
+    actor = agent(scopes);
+  const prepared = (amountMinor: number, allowanceMinor: number): Prepared => ({
+    id: "booking",
+    resourceVersion: "r1",
+    policyVersion: "p1",
+    detailsDigest: "same price and change",
+    match,
+    context: {
+      owner,
+      scopes,
+      validToken: true,
+      facts: { amountMinor, allowanceMinor, currency: "GBP" },
+    },
+  });
+  const start = prepared(8500, 8000),
+    expected = binding(start, actor);
+  expect(authorise(match.operation, actor, start.context)).toBe("D10");
+  let current = prepared(8500, 9000);
+  const service = memoryService(
+    async () => start,
+    () => ({
+      current,
+      actor,
+      now: 1000,
+      confirmation: {
+        binding: expected,
+        account: owner,
+        assurance: "mfa",
+        confirmedAt: 999,
+      },
+    }),
+    (p) => p.id,
+  );
+  await expect(
+    service.commit("booking", commitGuard(expected)),
+  ).rejects.toThrow();
+  current = start;
+  await expect(
+    service.commit("booking", commitGuard(expected)),
+  ).rejects.toThrow();
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 1, max: 10000 }),
+      fc.nat(10000),
+      (amount, extra) => {
+        const pending = prepared(amount, amount - 1),
+          raised = prepared(amount, amount + extra);
+        const guard = commitGuard(binding(pending, actor));
+        expect(guard(pending, actor, 1000)).toBe("refuse");
+        expect(guard(raised, actor, 1000)).toBe("cancel");
+        expect(commitGuard(binding(raised, actor))(raised, actor, 1000)).toBe(
+          "commit",
+        );
+      },
+    ),
+    { seed: 421019, numRuns: 300 },
+  );
+});
+test("each authorised delegated read is bounded by the owner, grant and token", () => {
+  const op = registry.match("GET", "/orders/O42")!.operation;
+  fc.assert(
+    fc.property(
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      (owns, live, inGrant, inToken, available) => {
+        const actor = agent(inToken ? ["orders:read"] : []);
+        const decision = authorise(op, actor, {
+          owner: owns ? owner : other,
+          validToken: available ? live : "unknown",
+          scopes: inGrant ? ["orders:read"] : [],
+        });
+        expect(decision === "D11").toBe(
+          owns && live && inGrant && inToken && available,
+        );
+      },
+    ),
+    { seed: 421019, numRuns: 300 },
+  );
+});

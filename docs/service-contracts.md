@@ -58,10 +58,12 @@ Only generated public descriptions and approved scope wording belong in discover
 The service owns the T machine in the [catalogue](../src/catalogue.ts). The gateway returns D10 with 202 and stores nothing. The service must propose under a unique ID (T01). It accepts a confirmation only from the same account with fresh MFA for the exact binding (T02). It treats decline, expiry, changed details and withdrawn authority as final (T03, T04). It reruns the decision on submit (T05, T06), commits at most once (T07) and reconciles uncertain results by ID (T08–T11).
 
 1. A trusted service prepares a unique immutable command, resource and policy versions, a digest of all material details, and authoritative facts. Evaluate the operation. D10 requests a separate customer challenge. A 202 decision alone creates no durable approval.
-2. Bind the prepared command and verified principal with `binding`. Persist the result server-side. After a fresh customer MFA challenge, store the matching account, binding and confirmation timestamp in seconds. Never trust a confirmation object from the caller.
+2. Bind the prepared command and verified principal with `binding`. Persist the original binding server-side. It records the decision at preparation and the sorted trusted facts. A changed allowance or price cancels this preparation even if it would now be permitted automatically. Create a new proposal. Never regenerate the expected binding from the commit snapshot. Keep the binding private because it includes business facts. After a fresh customer MFA challenge, store the matching account, binding and confirmation timestamp in seconds. Never trust a confirmation object from the caller.
 3. Call `service.commit(id, commitGuard(expected))` in trusted code. Under a lock, supply fresh principal, grant status, facts and server time. Only accept the exact command once. A changed amount, resource version, grant version or policy revision requires a new preparation. Atomically persist the decision, approval consumption and command. Reconcile uncertain execution by ID.
 4. The guard returns commit, cancel or refuse. Record cancel durably, as the expiry, changed details or failed decision of T04 and T06. A cancelled approval never commits, even if its details change back. Refuse leaves the approval as it was: it is not confirmed yet or belongs to another principal.
 5. The [memory example](../src/services/transaction.ts) illustrates single-process duplicate prevention and permanent cancellation only. Distributed persistence, transactional outbox delivery and authentication of the approval channel remain deployment work.
+
+Existing pending bindings created before this change are incompatible. Cancel them and prepare again before rollout.
 
 ## Verification
 

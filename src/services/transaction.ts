@@ -32,6 +32,12 @@ export function binding(p: Prepared, a: Principal) {
     p.resourceVersion,
     p.policyVersion,
     p.detailsDigest,
+    // Bind the initial outcome as well as the trusted facts that produced it.
+    // Either changing requires a fresh proposal, even if authority increased.
+    decide(operation, a, p.context),
+    Object.entries(p.context.facts ?? {}).sort(([x], [y]) =>
+      x < y ? -1 : x > y ? 1 : 0,
+    ),
     principal(a),
   ]);
 }

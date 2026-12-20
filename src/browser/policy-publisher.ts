@@ -1,4 +1,4 @@
-import { matchGlob, specificity } from "./policy";
+import { patternsOverlap, specificity } from "./policy";
 import {
   policyCacheKey,
   signPolicyPayload,
@@ -338,24 +338,6 @@ function validateEqualSpecificityOverlaps(
       });
     }
   });
-}
-
-function patternsOverlap(a: string, b: string): boolean {
-  const samples = [...patternSamples(a), ...patternSamples(b)];
-  return samples.some((sample) => matchGlob(a, sample) && matchGlob(b, sample));
-}
-
-function patternSamples(pattern: string): Set<string> {
-  const samples = new Set<string>();
-  samples.add(pattern.replaceAll("**", "x/y").replaceAll("*", "x"));
-  samples.add(pattern.replaceAll("**", "x").replaceAll("*", "x"));
-  if (pattern.endsWith("/**")) {
-    const base = pattern.slice(0, -3);
-    samples.add(base);
-    samples.add(`${base}/`);
-    samples.add(`${base}/x`);
-  }
-  return samples;
 }
 
 function parseAudience(value: unknown): string[] {

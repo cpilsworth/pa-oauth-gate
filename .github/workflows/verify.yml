@@ -1,0 +1,42 @@
+name: Verify gateway
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SEED: "421019"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build and check the FSM, contracts and HTTP gateway
+        run: npm run verify
+      - name: Run Cloudflare conformance tests
+        run: npm run test:conformance
+      - name: Check retail and travel publishing
+        run: |
+          npm run profile -- travel
+          npm run profile
+          git diff --exit-code -- dist examples docs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check the browser simulator in Chromium
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python scripts/browser.py

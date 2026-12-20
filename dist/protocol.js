@@ -871,7 +871,10 @@ function gateway(c) {
     if (mode === "browser" && c.browser) {
       let actor2;
       try {
-        actor2 = await c.browser(req) ?? { kind: "guest" };
+        const session = await c.browser(req);
+        if (session === "unlinked" && op?.human !== "public")
+          return json({ rule: "D07", error: "forbidden" }, 403);
+        actor2 = session && session !== "unlinked" ? session : { kind: "guest" };
       } catch {
         return json({ error: "unavailable" }, 503);
       }
@@ -890,7 +893,7 @@ function gateway(c) {
       );
     const evidence = await verify(req, raw).catch(() => null);
     if (!evidence) return json({ error: "invalid_session" }, 400);
-    const token = raw ? await access(raw).catch(() => null) : null;
+    let token = raw ? await access(raw).catch(() => null) : null;
     if (raw && !token)
       return json(
         { error: "invalid_token" },
@@ -899,6 +902,20 @@ function gateway(c) {
       );
     if (token && token.client !== c.client)
       return json({ error: "invalid_session" }, 400);
+    if (token && c.account) {
+      try {
+        const account = await c.account({
+          channel: "agent",
+          issuer: c.issuer,
+          client: token.client,
+          subject: token.account
+        });
+        if (!account) return json({ rule: "D07", error: "forbidden" }, 403);
+        token = { ...token, account };
+      } catch {
+        return json({ rule: "D01", error: "unavailable" }, 503);
+      }
+    }
     let allowed = [];
     if (token) allowed = await c.active(token).catch(() => "unknown");
     let accepted;

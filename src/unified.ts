@@ -13,7 +13,7 @@ import { stateClient, type Namespace } from "./state";
 
 export type Authorities = Pick<
   Config,
-  "client" | "agentKeys" | "issuerKeys" | "resolve" | "active"
+  "client" | "agentKeys" | "issuerKeys" | "account" | "resolve" | "active"
 >;
 export interface BrowserEnv {
   GATE_STATE: Namespace;
@@ -69,6 +69,15 @@ export function unified(
         return null;
       }
       // Sessions without a step-up record (mfaAt null) are never fresh.
+      const account = authority.account
+        ? await authority.account({
+            channel: "browser",
+            issuer,
+            client: env.CLIENT_ID,
+            subject: session.sub,
+          })
+        : (session.sub as UserId);
+      if (!account) return "unlinked";
       const mfaAt = session.mfaAt;
       const age =
         typeof mfaAt === "number"
@@ -76,7 +85,7 @@ export function unified(
           : Number.NaN;
       return {
         kind: "direct",
-        account: session.sub as UserId,
+        account,
         session: session.jti,
         fresh: Number.isSafeInteger(mfaAt) && age >= 0 && age < 300,
       };

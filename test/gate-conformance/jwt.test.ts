@@ -74,7 +74,7 @@ describe("verifyIdToken — negative matrix", () => {
       ),
     ).rejects.toThrow(/iss/);
   });
-  it("N3 iss with trailing slash is accepted (Auth0 issuer format)", async () => {
+  it("N3 requires the exact issuer, including any trailing slash", async () => {
     const now = Math.floor(Date.now() / 1000);
     const token = await signJwt(
       { alg: "RS256", kid: op.key.kid, typ: "JWT" },
@@ -89,8 +89,14 @@ describe("verifyIdToken — negative matrix", () => {
       },
       op.key.privateKey,
     );
-    const claims = await verifyIdToken(token, config, "n1");
-    expect(claims.sub).toBe("user-123");
+    await expect(verifyIdToken(token, config, "n1")).rejects.toThrow(/iss/);
+    const exact = { ...config, issuer: config.issuer + "/" };
+    await seedDiscovery(
+      exact.issuer,
+      { ...op.discovery, issuer: exact.issuer },
+      op.jwks,
+    );
+    expect((await verifyIdToken(token, exact, "n1")).sub).toBe("user-123");
   });
   it("N4 wrong aud", async () => {
     await expect(

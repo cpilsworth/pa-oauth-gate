@@ -1,4 +1,8 @@
 import type { Config } from "./protocol/resource";
+// Idle pins become tombstones, then expire without extending on rejected requests.
+export const idleSeconds = 24 * 60 * 60,
+  retentionSeconds = 24 * 60 * 60;
+const sweepMs = 60 * 60 * 1000;
 type Evidence = Parameters<Config["accept"]>[0];
 type Command =
   | { kind: "agent"; input: Evidence }
@@ -10,6 +14,8 @@ interface Storage {
       ...args: (string | number)[]
     ): Iterable<Record<string, unknown>>;
   };
+  getAlarm?(): Promise<number | null>;
+  setAlarm?(time: number): Promise<void>;
   transactionSync<T>(fn: () => T): T;
 }
 export interface Namespace {
@@ -29,18 +35,70 @@ export class GateState {
     this.storage.sql.exec(
       "CREATE INDEX IF NOT EXISTS marker_expiry ON markers(expiry)",
     );
-    this.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, agent TEXT, account TEXT, ended INTEGER)",
+    const { sql } = this.storage;
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, agent TEXT, account TEXT, ended INTEGER, deadline INTEGER NOT NULL)",
     );
+    // Preserve pins from the original table. A deployment must never silently
+    // forget the customer previously associated with an active session.
+    this.storage.transactionSync(() => {
+      if (
+        ![...sql.exec("PRAGMA table_info(sessions)")].some(
+          (row) => row.name === "deadline",
+        )
+      ) {
+        sql.exec(
+          "ALTER TABLE sessions ADD COLUMN deadline INTEGER NOT NULL DEFAULT 0",
+        );
+        sql.exec(
+          "UPDATE sessions SET deadline=?",
+          Math.floor(Date.now() / 1000) + idleSeconds,
+        );
+      }
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS session_deadline ON sessions(deadline)",
+      );
+    });
+  }
+  private sweep(now: number) {
+    const { sql } = this.storage;
+    sql.exec("DELETE FROM markers WHERE expiry <= ?", now);
+    // Remove the account and agent ID as soon as an active pin expires.
+    sql.exec(
+      "UPDATE sessions SET agent='', account='', ended=1, deadline=deadline+? WHERE ended=0 AND deadline<=?",
+      retentionSeconds,
+      now,
+    );
+    sql.exec("DELETE FROM sessions WHERE ended=1 AND deadline<=?", now);
+  }
+  async alarm() {
+    const { sql } = this.storage;
+    const counts = this.storage.transactionSync(() => {
+      this.sweep(Math.floor(Date.now() / 1000));
+      const [row] = sql.exec(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(ended),0) AS ended FROM sessions",
+      );
+      const [markers] = sql.exec("SELECT count(*) AS count FROM markers");
+      return {
+        active: Number(row?.total) - Number(row?.ended),
+        ended: Number(row?.ended),
+        markers: Number(markers?.count),
+      };
+    });
+    console.info("Gate state counts", counts);
+    if (counts.active + counts.ended + counts.markers > 0)
+      await this.storage.setAlarm?.(Date.now() + sweepMs);
   }
   async fetch(req: Request) {
     const cmd = (await req.json()) as Command;
+    if (this.storage.getAlarm && (await this.storage.getAlarm()) === null)
+      await this.storage.setAlarm?.(Date.now() + sweepMs);
     return Response.json(this.storage.transactionSync(() => this.apply(cmd)));
   }
   private apply(cmd: Command) {
     const now = Math.floor(Date.now() / 1000);
     const sql = this.storage.sql;
-    sql.exec("DELETE FROM markers WHERE expiry <= ?", now);
+    this.sweep(now);
     const seen = (key: string) =>
       [...sql.exec("SELECT k FROM markers WHERE k=?", key)].length > 0;
     if (cmd.kind !== "agent") {
@@ -56,20 +114,25 @@ export class GateState {
     sql.exec("INSERT INTO markers VALUES(?,?)", key, until);
     const id = JSON.stringify([proof.client, proof.session, proof.pairwise]);
     const [prior] = sql.exec("SELECT * FROM sessions WHERE k=?", id);
+    if (prior?.ended) return "session_ended";
     if (
       prior &&
-      (prior.ended ||
-        prior.agent !== (agent ?? "") ||
+      (prior.agent !== (agent ?? "") ||
         (account && prior.account && prior.account !== account))
     ) {
-      sql.exec("UPDATE sessions SET ended=1 WHERE k=?", id);
+      sql.exec(
+        "UPDATE sessions SET ended=1,agent='',account='',deadline=? WHERE k=?",
+        now + retentionSeconds,
+        id,
+      );
       return "session_ended";
     }
     sql.exec(
-      "INSERT OR REPLACE INTO sessions VALUES(?,?,?,0)",
+      "INSERT OR REPLACE INTO sessions(k,agent,account,ended,deadline) VALUES(?,?,?,0,?)",
       id,
       agent ?? "",
       account ?? String(prior?.account ?? ""),
+      now + idleSeconds,
     );
     return "ok";
   }

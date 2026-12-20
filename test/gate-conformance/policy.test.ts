@@ -98,3 +98,15 @@ describe("isAuthorized", () => {
     expect(isAuthorized({}, ["site-readers"])).toBe(false);
   });
 });
+
+it("keeps segment wildcards active before a recursive suffix", () => {
+  const rules = [{ path: "/catalog/*/members/**", tier: "protected" as const }];
+  const policy = { default_tier: "public" as const, rules };
+  for (const path of [
+    "/catalog/uk/members",
+    "/catalog/uk/members/",
+    "/catalog/fr/members/offers/spring",
+  ])
+    expect(classify(path, policy).tier).toBe("protected");
+  expect(classify("/catalog/uk/extra/members", policy).tier).toBe("public");
+});

@@ -972,3 +972,55 @@ test("signed DA page access cannot make business operations public", async () =>
     vi.unstubAllGlobals();
   }
 });
+
+import { accountDirectory } from "../src/accounts";
+test("different verified subjects resolve to one customer before owner, grant and session checks", async () => {
+  const { publication, env, cookie } = await setupUnified();
+  const browser = {
+    channel: "browser",
+    issuer,
+    client: env.CLIENT_ID,
+    subject: "provider|abc",
+    account: owner,
+  };
+  const agent = {
+    channel: "agent",
+    issuer,
+    client,
+    subject: "agent-subject",
+    account: owner,
+  };
+  const account = accountDirectory([browser, agent]);
+  expect(() => accountDirectory([browser, browser])).toThrow(/Duplicate/);
+  const handle = unified(publication, env, {
+    ...sandbox().config,
+    account,
+    active: async (t) => (t.account === owner ? ["orders:read"] : null),
+  });
+  const path = "/api" + order;
+  const direct = async (sub: string) =>
+    handle(
+      new Request(origin + path, { headers: { cookie: await cookie(sub) } }),
+    );
+  expect((await direct(browser.subject)).status).toBe(200);
+  expect(
+    (await handle(await request(path, await issue({ sub: agent.subject }))))
+      .status,
+  ).toBe(200);
+  expect((await direct(owner)).status).toBe(403);
+  expect((await direct(agent.subject)).status).toBe(403);
+  expect((await handle(await request(path, await issue()))).status).toBe(403);
+  expect(
+    await account({ ...agent, channel: "agent", issuer: issuer + "/" }),
+  ).toBeNull();
+  expect(
+    await account({ ...agent, channel: "agent", client: "other" }),
+  ).toBeNull();
+  const down = unified(publication, env, {
+    ...sandbox().config,
+    account: async () => {
+      throw Error("offline");
+    },
+  });
+  expect((await down(await request(path, await issue()))).status).toBe(503);
+});

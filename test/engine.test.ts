@@ -217,3 +217,32 @@ test("arbitrary serialisations of revocation, expiry and concurrent submissions"
     config,
   );
 });
+test("revocation remains final through retries, refreshes and later browser events", () => {
+  const after = fc.constantFrom(
+    "refresh",
+    "restore",
+    "read",
+    "commit",
+    "approve",
+    "login",
+    "mfa",
+    "step",
+    "tick",
+    "fresh",
+    "drop",
+    "end",
+    "allow",
+    "expand",
+  );
+  fc.assert(
+    fc.property(fc.array(after, { maxLength: 40 }), (events) => {
+      let s = replay(ready + "disconnect");
+      for (const k of [...events, "commit"] as Action[]) {
+        s = advance(s, k);
+        if (s.commits !== 0 || s.G !== "Closed" || s.T !== "Cancelled")
+          throw Error("Revoked approval revived");
+      }
+    }),
+    config,
+  );
+});

@@ -1,3 +1,4 @@
+import type { AccountResolver } from "../accounts";
 import {
   publicationResponse,
   endpoint,
@@ -31,9 +32,10 @@ export interface Config {
   name: string;
   client: string;
   registry?: Registry;
+  account?: AccountResolver;
   browser?: (
     req: Request,
-  ) => Promise<Extract<Actor, { kind: "direct" }> | null>;
+  ) => Promise<Extract<Actor, { kind: "direct" }> | "unlinked" | null>;
   publication?: Publication;
   resolve?: (
     match: Match,
@@ -223,7 +225,10 @@ export function gateway(c: Config) {
     if (mode === "browser" && c.browser) {
       let actor: Actor;
       try {
-        actor = (await c.browser(req)) ?? { kind: "guest" };
+        const session = await c.browser(req);
+        if (session === "unlinked" && op?.human !== "public")
+          return json({ rule: "D07", error: "forbidden" }, 403);
+        actor = session && session !== "unlinked" ? session : { kind: "guest" };
       } catch {
         return json({ error: "unavailable" }, 503);
       }
@@ -242,7 +247,7 @@ export function gateway(c: Config) {
       );
     const evidence = await verify(req, raw).catch(() => null);
     if (!evidence) return json({ error: "invalid_session" }, 400);
-    const token = raw ? await access(raw).catch(() => null) : null;
+    let token = raw ? await access(raw).catch(() => null) : null;
     if (raw && !token)
       return json(
         { error: "invalid_token" },
@@ -251,6 +256,20 @@ export function gateway(c: Config) {
       );
     if (token && token.client !== c.client)
       return json({ error: "invalid_session" }, 400);
+    if (token && c.account) {
+      try {
+        const account = await c.account({
+          channel: "agent",
+          issuer: c.issuer,
+          client: token.client,
+          subject: token.account,
+        });
+        if (!account) return json({ rule: "D07", error: "forbidden" }, 403);
+        token = { ...token, account };
+      } catch {
+        return json({ rule: "D01", error: "unavailable" }, 503);
+      }
+    }
     // An unreachable grant authority leaves token validity unknown. The
     // session check (A05/A06) still runs; the decision then gives D01 if it
     // needs the token.

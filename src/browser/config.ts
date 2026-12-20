@@ -30,7 +30,7 @@ export function loadConfig(env: GateEnv): GateConfig {
     throw new Error(`Invalid POLICY_SOURCE: ${policySource}`);
   const policyHmacKey = optionalKey(env, "POLICY_HMAC_KEY");
   return {
-    issuer: trimSlash(required(env, "OIDC_ISSUER")),
+    issuer: required(env, "OIDC_ISSUER"),
     clientId: required(env, "CLIENT_ID"),
     clientSecret,
     marker: env.marker,
@@ -130,8 +130,4 @@ function parseJsonMemo<T>(text: string): T {
     parsedJsonCache.set(text, obj);
   }
   return obj as T;
-}
-
-function trimSlash(s: string | undefined): string {
-  return (s || "").replace(/\/$/, "");
 }

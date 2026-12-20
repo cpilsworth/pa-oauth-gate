@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { loadConfig } from "../../src/browser/config";
 
 const env = {
-  OIDC_ISSUER: "https://op.test/", // trailing slash must be trimmed
+  OIDC_ISSUER: "https://op.test/", // exact identifier
   CLIENT_ID: "test-client",
   OIDC_CLIENT_SECRET: "secret",
   REDIRECT_URI: "https://www.example.com/.auth/callback",
@@ -25,7 +25,7 @@ const env = {
 describe("loadConfig", () => {
   it("maps env vars + secrets into a Config", () => {
     const c = loadConfig(env);
-    expect(c.issuer).toBe("https://op.test"); // trimmed
+    expect(c.issuer).toBe("https://op.test/");
     expect(c.clientId).toBe("test-client");
     expect(c.clientSecret).toBe("secret");
     expect(c.sessionTtlSeconds).toBe(3600);

@@ -32,11 +32,15 @@ export function classify(
   pathname: string,
   policy: AccessPolicy,
 ): Classification {
-  // Rules are pre-sorted by specificity (desc), so the first match is the best.
+  // Also reject ambiguous legacy snapshots and static configuration at runtime.
+  let best: CompiledRule | undefined;
   for (const rule of compilePolicy(policy)) {
-    if (rule.match(pathname))
-      return { tier: rule.tier, audience: rule.audience };
+    if (best && rule._s < best._s) break;
+    if (!rule.match(pathname)) continue;
+    if (best) throw Error("Ambiguous access policy");
+    best = rule;
   }
+  if (best) return { tier: best.tier, audience: best.audience };
   return { tier: policy.default_tier, audience: undefined };
 }
 
@@ -60,7 +64,7 @@ export function isAuthorized(
 
 export function specificity(pattern: string): number {
   const star = pattern.indexOf("*");
-  if (star === -1) return 1000 + pattern.length; // exact patterns rank above any glob
+  if (star === -1) return Number.MAX_SAFE_INTEGER; // exact patterns rank above any glob
   return pattern.slice(0, star).length; // else longest literal prefix wins
 }
 
@@ -104,30 +108,59 @@ function buildMatcher(pattern: unknown): PathMatcher {
   return (path) => typeof path === "string" && re.test(path);
 }
 
-function patternToRegExp(pattern: string): RegExp {
-  if (pattern.endsWith("/**")) {
-    const base = pattern.slice(0, -3);
-    return new RegExp(`^${escapeRe(base)}(?:/.*)?/?$`);
-  }
-
-  let out = "^";
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern.charAt(i);
-    if (ch !== "*") {
-      out += escapeRe(ch);
-      continue;
-    }
-
-    if (pattern.charAt(i + 1) === "*") {
-      out += ".*";
-      i++;
-    } else {
-      out += "[^/]*";
-    }
-  }
-  return new RegExp(out + "$");
+// A trailing /** includes its parent. Keep earlier wildcards active in both forms.
+function alternatives(pattern: string): string[][] {
+  const tokenize = (part: string) => part.match(/\*\*|[\s\S]/g) ?? [];
+  return pattern.endsWith("/**")
+    ? [tokenize(pattern.slice(0, -3)), tokenize(pattern)]
+    : [tokenize(pattern)];
+}
+const wildcard = (t: string) => t === "*" || t === "**";
+function patternToRegExp(pattern: string) {
+  const branches = alternatives(pattern).map((tokens) =>
+    tokens
+      .map((t) =>
+        t === "**"
+          ? ".*"
+          : t === "*"
+            ? "[^/]*"
+            : t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      )
+      .join(""),
+  );
+  return new RegExp("^(?:" + branches.join("|") + ")$");
 }
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Walk the product of the two glob automata. A star can advance without
+// consuming input, or remain in place while consuming a compatible character.
+// Each pair of token positions needs visiting at most once.
+export function patternsOverlap(a: string, b: string): boolean {
+  if (!a.includes("*")) return matchGlob(b, a);
+  if (!b.includes("*")) return matchGlob(a, b);
+  return alternatives(a).some((left) =>
+    alternatives(b).some((right) => intersect(left, right)),
+  );
+}
+function intersect(a: string[], b: string[]) {
+  const pending: [number, number][] = [[0, 0]];
+  const seen = new Set<number>();
+  while (pending.length) {
+    const [i, j] = pending.pop()!;
+    const key = i * (b.length + 1) + j;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const x = a[i],
+      y = b[j];
+    if (x === undefined && y === undefined) return true;
+    const left = x !== undefined && wildcard(x),
+      right = y !== undefined && wildcard(y);
+    if (left) pending.push([i + 1, j]);
+    if (right) pending.push([i, j + 1]);
+    if (x === undefined || y === undefined || (left && right)) continue;
+    if (
+      left ? x === "**" || y !== "/" : right ? y === "**" || x !== "/" : x === y
+    )
+      pending.push([left ? i : i + 1, right ? j : j + 1]);
+  }
+  return false;
 }
