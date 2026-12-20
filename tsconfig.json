@@ -21,7 +21,8 @@
     "test",
     "examples/cloudflare/worker.ts",
     "ui",
-    "scripts"
+    "scripts",
+    "deploy"
   ],
   // The conformance suite runs on the Workers runtime and has its own tsconfig
   // (npm run check). Its two Node-side config files are checked here.

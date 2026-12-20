@@ -31,6 +31,9 @@ const records = z.object({
   ),
 });
 interface Env extends BrowserEnv {
+  // Deployment overrides for the reviewed profile's public origin and issuer.
+  SITE_ORIGIN?: string;
+  OIDC_ISSUER?: string;
   AGENT_CLIENT: string;
   AGENT_JWKS: string;
   ISSUER_JWKS: string;
@@ -74,7 +77,11 @@ export default {
   async fetch(request: Request, env: Env) {
     try {
       current ??= await publish(
-        snapshot.profile,
+        {
+          ...snapshot.profile,
+          ...(env.SITE_ORIGIN ? { site: env.SITE_ORIGIN } : {}),
+          ...(env.OIDC_ISSUER ? { issuer: env.OIDC_ISSUER } : {}),
+        },
         snapshot.sheet,
         compile(examples),
       );

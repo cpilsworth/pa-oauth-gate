@@ -1,5 +1,6 @@
 {
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.1.1",
     "@cloudflare/vitest-plugin": "^1.12.1",
     "@types/node": "^24.19.5",
     "cf": "^1.1.0",
@@ -7,6 +8,7 @@
     "fast-check": "^4.11.1",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3",
+    "vite": "^8.4.4",
     "vitest": "^4.1.12"
   },
   "name": "delegated-access-gateway",

@@ -1,0 +1,11 @@
+{
+  "name": "pa-oauth-gate-cpilsworth-deploy",
+  "private": true,
+  "type": "module",
+  "description": "Live demo deployment of pa-oauth-gate. Dependencies resolve from the repository root.",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.1.1",
+    "cf": "^1.1.0",
+    "vite": "^8.4.4"
+  }
+}
