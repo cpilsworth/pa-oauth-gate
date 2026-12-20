@@ -49,13 +49,13 @@ For this demo, configure only one browser subject per customer for the same issu
 
 Check the following cases using two separate browser profiles.
 
-| Signed-in browser | GET /api/orders/O42 | /orders and /orders/o42 |
-| --- | --- | --- |
-| C1 owner | 200 D11 | Order page |
-| Other or unlinked customer | 403 D07 | 403 before the EDS request |
-| Signed out | 401 | Login redirect |
+| Signed-in browser | GET /api/orders/O42 | /orders | /orders/o42 |
+| --- | --- | --- | --- |
+| C1 owner | 200 D11 | O42 link | Order page |
+| Other or unlinked customer | 403 D07 | No O42 entry | 403 before the EDS request |
+| Signed out | 401 | Login redirect | Login redirect |
 
-The retail example protects the single O42 history, detail and cancellation pages with the same read policy as the API. Cancellation still requires separate authorisation. A decision-only response contains no order data. EDS sample rows are static and the Worker protects only traffic routed through it. Keep real customer data out of authored content, including page titles, fragments and indexes.
+The Worker builds order history from the signed-in customer’s retail read records and checks each entry against the same read policy as the API. It ignores query-string customer IDs and authored sample rows. An unlinked customer sees an empty history. The O42 detail and cancellation templates are delivered by EDS only after the ownership check. Cancellation still requires separate authorisation. A decision-only response contains no order data. EDS sample rows are static and the Worker protects only traffic routed through it. Keep real customer data out of authored content, including page titles, fragments and indexes.
 
 ## Agent negotiation logs
 

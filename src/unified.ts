@@ -10,7 +10,11 @@ import {
 } from "./browser/session";
 import { loadConfig } from "./browser/config";
 import { gateway, type Config } from "./protocol/resource";
-import { decide } from "./policy";
+import {
+  orderHistory,
+  orderRead,
+  type OrderSource,
+} from "./services/order-history";
 import type { Actor, UserId } from "./domain";
 import type { Publication } from "./publishing/profile";
 import { route } from "./byo-cdn";
@@ -18,8 +22,9 @@ import { stateClient, type Namespace } from "./state";
 
 export type Authorities = Pick<
   Config,
-  "client" | "agentKeys" | "issuerKeys" | "account" | "resolve" | "active"
-> & { demo?: DemoConfig };
+  "client" | "agentKeys" | "issuerKeys" | "account" | "active"
+> &
+  OrderSource & { demo?: DemoConfig };
 const management = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("revoke"),
@@ -178,9 +183,8 @@ export function unified(
     };
   }
 
-  // The retail example authors one order in EDS, including its history row.
-  // Gate the HTML and its representations before fetching any of that markup.
-  const order = publication.registry.match("GET", "/api/orders/O42");
+  // History is personalised on the Worker. Only the O42 detail and
+  // cancellation templates are authored in the single-order retail example.
   function pageCheck(req: Request): PageCheck | undefined {
     if (!publication.profile.services.includes("retail")) return;
     const path = new URL(req.url).pathname.toLowerCase();
@@ -188,32 +192,21 @@ export function unified(
       ? path.slice(contentRoot.length - 1)
       : path;
     if (!/^\/(?:account\/)?orders(?:[./]|$)/.test(relative)) return;
+    const page = relative
+      .replace(/^\/account\//, "/")
+      .replace(/\/$/, "")
+      .replace(/(?:\.plain)?\.html$/, "");
     return async (session) => {
+      if (!["GET", "HEAD"].includes(req.method)) return "deny";
+      const actor = await direct(req, session);
+      if (page === "/orders" || page === "/orders/index")
+        return orderHistory(req, publication.registry, authority, actor);
       if (
-        !/^\/(?:account\/)?orders(?:\/(?:index|o42(?:\/cancel)?))?(?:\.plain\.html|\.html|\.json)?\/?$/.test(
-          relative,
-        )
+        actor === "unlinked" ||
+        (page !== "/orders/o42" && page !== "/orders/o42/cancel")
       )
         return "deny";
-      if (
-        !order ||
-        order.service !== "retail" ||
-        order.operation.id !== "read" ||
-        order.operation.ownership !== "required" ||
-        !authority.resolve
-      )
-        return "unavailable";
-      const actor = await direct(req, session);
-      if (actor === "unlinked") return "deny";
-      const record = await authority.resolve(order, actor.account);
-      if (!record) return "deny";
-      const rule = decide(order.operation, actor, {
-        ...record,
-        scopes: [],
-        validToken: true,
-      });
-      if (rule === "D01") return "unavailable";
-      return rule === "D11" ? "allow" : "deny";
+      return orderRead(publication.registry, authority, actor, "O42");
     };
   }
   const poppy = gateway({

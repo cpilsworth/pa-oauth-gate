@@ -1196,15 +1196,18 @@ test("retail: order HTML and API require the same owner before EDS receives a re
           new Request(origin + path, { method, headers: { cookie: held } }),
           settings,
         );
-      const paths = [
+      const histories = [
         "/orders",
         "/orders/",
         "/orders.plain.html",
+        "/orders/index.html",
+        "/account/orders",
+      ];
+      const paths = [
         "/orders/o42",
         "/orders/O42/",
         "/orders/o42.plain.html",
         "/orders/o42/cancel?from=account",
-        "/account/orders",
       ];
       eds.mockClear();
       const anonymous = await get("/orders", "");
@@ -1215,6 +1218,14 @@ test("retail: order HTML and API require the same owner before EDS receives a re
         const api = await get("/api/orders/O42", held);
         expect(api.status).toBe(403);
         expect(await api.json()).toMatchObject({ rule: "D07" });
+        for (const path of histories) {
+          const res = await get(path + "?account=C1", held);
+          expect(res.status).toBe(200);
+          expect(res.headers.get("cache-control")).toBe("private, no-store");
+          const html = await res.text();
+          expect(html).toContain("No orders are linked");
+          expect(html.toLowerCase()).not.toContain("o42");
+        }
         for (const path of paths) {
           const res = await get(path, held);
           expect(res.status).toBe(403);
@@ -1232,13 +1243,51 @@ test("retail: order HTML and API require the same owner before EDS receives a re
         expect(await res.text()).toContain("O42");
       }
       expect(eds).toHaveBeenCalledTimes(paths.length);
-      expect((await get("/orders", other)).status).toBe(403);
+      for (const path of histories) {
+        const res = await get(path, login);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(await res.text()).toContain('href="/orders/o42">Order O42</a>');
+      }
+      expect(await (await get("/orders", login, "HEAD")).text()).toBe("");
+      expect(await (await get("/orders", other)).text()).not.toContain("O42");
       expect(eds).toHaveBeenCalledTimes(paths.length);
       expect((await get("/help/orders", other)).status).toBe(200);
     }
   } finally {
     vi.unstubAllGlobals();
   }
+});
+test("retail history includes only the viewer's readable orders, including after a user switch", async () => {
+  const { vars, cookie, records, web } = await retailFixture();
+  vars.RETAIL_DEMO = "false";
+  const record = (orderId: string, owner: string) => ({
+    service: "retail",
+    operation: "read",
+    params: { orderId },
+    owner,
+  });
+  vars.DEMO_RECORDS = JSON.stringify({
+    ...records,
+    resources: [
+      ...records.resources,
+      record("O43", "C2"),
+      record("O44", "C1"),
+      record("O44", "C1"),
+      record("O45", "C3"),
+      record("O45", "C1"),
+    ],
+  });
+  const other = await cookie("bob");
+  const a = await (await web("/orders?customer=C2")).text();
+  expect(a).toContain("O42");
+  expect(a.match(/Order O44/g)).toHaveLength(1);
+  expect(a).not.toMatch(/O43|O45/);
+  const b = await (await web("/orders?customer=C1", undefined, other)).text();
+  expect(b).toContain("O43");
+  expect(b).not.toMatch(/O42|O44|O45/);
+  expect((await web("/orders/o42", undefined, other)).status).toBe(403);
+  expect(await (await web("/orders")).text()).toBe(a);
+  expect((await web("/orders.json")).status).toBe(403);
 });
 test("retail: unavailable order authority does not forward a page", async () => {
   const { handle, cookie } = await setupUnified(() => true);

@@ -115,6 +115,17 @@ async function authorities(env: Env): Promise<Authorities> {
       );
       return grant ? (grant.scopes as Scope[]) : null;
     },
+    async orderIds(account) {
+      return data.resources.flatMap((row) =>
+        row.service === "retail" &&
+        row.operation === "read" &&
+        row.owner === account &&
+        row.params.orderId &&
+        Object.keys(row.params).length === 1
+          ? [row.params.orderId]
+          : [],
+      );
+    },
     async resolve(m) {
       const row = data.resources.find(
         (r) =>

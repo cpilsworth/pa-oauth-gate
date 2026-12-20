@@ -25,7 +25,7 @@ import { errorMessage } from "./util";
 
 export type PageCheck = (
   session: ActiveSession,
-) => Promise<"allow" | "deny" | "unavailable">;
+) => Promise<"allow" | "deny" | "unavailable" | Response>;
 
 export default {
   async fetch(
@@ -168,6 +168,7 @@ async function handleRequest(
 
   if (check) {
     const decision = await check(session).catch(() => "unavailable" as const);
+    if (decision instanceof Response) return decision;
     if (decision === "unavailable")
       return errorResponse(503, "unavailable", {
         requestId: requestId(request),
