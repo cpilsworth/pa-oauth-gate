@@ -229,7 +229,8 @@ function actor(s: State, k: Action, browser: boolean): Actor | null {
     run(s, "A06");
     return null;
   }
-  if (token && valid(s, token)) {
+  // During an authority outage token validity is unknown, so nothing is pinned.
+  if (token && k !== "down" && valid(s, token)) {
     if (s.pinned && s.pinned !== token.account) {
       s.ended = true;
       run(s, "A06");
@@ -354,7 +355,15 @@ function request(s: State, k: Action, op: Operation, browser = false) {
 function transaction(s: State, k: Action) {
   switch (k) {
     case "approve":
-      if (s.binding && s.limit > s.n && run(s, "T02")) {
+      // The account holder confirms while signed in with fresh MFA.
+      if (
+        s.binding &&
+        s.limit > s.n &&
+        s.H === "In" &&
+        s.mfa > s.n &&
+        s.binding.account === owner &&
+        run(s, "T02")
+      ) {
         s.limit = s.n + 5;
         s.binding = { ...s.binding, expires: s.limit };
       }

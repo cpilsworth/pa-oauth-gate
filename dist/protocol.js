@@ -201,7 +201,7 @@ var operation = z.strictObject({
     /^\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\})(?:\/(?:[a-zA-Z0-9_-]+|\{[a-zA-Z][a-zA-Z0-9_]*\}))*$/
   ),
   summary: z.string().trim().min(1).max(200),
-  human: z.enum(["public", "authenticated", "mfa", "prohibited"]),
+  human: z.enum(["public", "authenticated", "mfa", "approval", "prohibited"]),
   ownership: z.enum(["required", "none"]),
   agent
 });
@@ -219,11 +219,18 @@ function defineService(input) {
 function required(op) {
   return "scopes" in op.agent ? op.agent.scopes : [];
 }
+function prohibited(op, a) {
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  return op.human === "prohibited" || mode === "prohibited";
+}
 function authorise(op, a, c) {
-  const agent2 = a.kind === "agent", mode = agent2 ? op.agent.access : op.human;
-  if (op.human === "prohibited" || mode === "prohibited") return "D02";
-  if (a.kind === "agent" && a.token && (!c.validToken || a.proof.client !== a.token.client))
-    return "D03";
+  const mode = a.kind === "agent" ? op.agent.access : op.human;
+  if (prohibited(op, a)) return "D02";
+  if (a.kind === "agent" && a.token) {
+    if (a.proof.client !== a.token.client) return "D03";
+    if (c.validToken === "unknown") return "D01";
+    if (!c.validToken) return "D03";
+  }
   if (mode === "public") return "D04";
   if (a.kind === "guest") return "D05";
   if (a.kind === "agent" && !a.token) return "D06";
@@ -231,8 +238,11 @@ function authorise(op, a, c) {
   if (!user) return "D07";
   if (op.ownership === "required" && !c.owner) return "D01";
   if (op.ownership === "required" && user !== c.owner) return "D07";
-  if (a.kind === "direct")
-    return op.human === "mfa" && !a.fresh ? "D09" : "D11";
+  if (a.kind === "direct") {
+    if ((op.human === "mfa" || op.human === "approval") && !a.fresh)
+      return "D09";
+    return op.human === "approval" ? "D10" : "D11";
+  }
   const p = op.agent;
   if (!("scopes" in p) || !p.scopes.every(
     (x) => a.token?.scopes.some((y) => y === x) && c.scopes.includes(x)
@@ -287,7 +297,7 @@ function compile(inputs) {
         throw Error("Ambiguous route");
       if ([op.agent.access, op.human].includes("public") && (op.method !== "GET" || op.ownership !== "none"))
         throw Error("Public operations must be unowned reads");
-      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public")
+      if (op.human === "prohibited" && op.agent.access !== "prohibited" || op.agent.access === "public" && op.human !== "public" || op.human === "approval" && op.agent.access !== "approval")
         throw Error("Delegation exceeds human access");
       const needs = required(op);
       if (new Set(needs).size !== needs.length) throw Error("Duplicate scope");
@@ -613,7 +623,7 @@ var retail = defineService({
       method: "POST",
       path: "/orders/{orderId}/cancel",
       summary: "Request cancellation",
-      human: "mfa",
+      human: "approval",
       ownership: "required",
       agent: { access: "approval", scopes: ["orders:cancel"], approval: approval2 }
     },
@@ -700,16 +710,14 @@ var policy = Object.freeze(
   ])
 );
 function evaluate(a, op, ctx, available = true) {
-  if (!available) return "D01";
   const entry = operations.get(op);
   if (!entry) return "D02";
-  return decide("retail", entry, a, ctx, ctx.approved);
+  const context = available ? ctx : { scopes: ctx.scopes, validToken: "unknown" };
+  return decide(entry, a, context, ctx.approved);
 }
-function decide(service, entry, a, ctx, approved = false) {
+function decide(entry, a, ctx, approved = false) {
   const decision = authorise(entry, a, ctx);
-  if (service === "retail" && entry.id === "cancel" && (decision === "D10" || decision === "D11"))
-    return approved ? "D11" : "D10";
-  return decision;
+  return decision === "D10" && approved ? "D11" : decision;
 }
 
 // src/channel.ts
@@ -856,22 +864,19 @@ function gateway(c) {
       }
     }
     const match = registry.match(req.method, url.pathname);
-    if (!match) return json({ error: "not_found" }, 404);
-    const op = match.operation, challenge = required(op).join(" ");
+    const op = match?.operation, challenge = op ? required(op).join(" ") : "";
     const mode = channel(req, c.origin);
     if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
     if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
     if (mode === "browser" && c.browser) {
-      if (op.human === "prohibited") return json({ error: "not_found" }, 404);
+      let actor2;
       try {
-        const actor = await c.browser(req) ?? { kind: "guest" };
-        return await resolveDecision(actor, [], true);
+        actor2 = await c.browser(req) ?? { kind: "guest" };
       } catch {
         return json({ error: "unavailable" }, 503);
       }
+      return resolveDecision(actor2, [], true);
     }
-    if (op.agent.access === "prohibited")
-      return json({ error: "not_found" }, 404);
     if (req.headers.has("cookie")) return json({ error: "bad_request" }, 400);
     if (!/^1\.(0|[1-9]\d*)$/.test(req.headers.get("Poppy-Version") ?? ""))
       return json({ error: "version_unsupported" }, 400);
@@ -894,28 +899,41 @@ function gateway(c) {
       );
     if (token && token.client !== c.client)
       return json({ error: "invalid_session" }, 400);
+    let allowed = [];
+    if (token) allowed = await c.active(token).catch(() => "unknown");
+    let accepted;
     try {
-      const allowed = token ? await c.active(token) : [];
-      const accepted = await c.accept({
+      accepted = await c.accept({
         ...evidence,
-        ...token && allowed ? { account: token.account } : {}
+        ...token && Array.isArray(allowed) ? { account: token.account } : {}
       });
-      if (accepted !== "ok") return json({ error: accepted }, 400);
-      const actor = { kind: "agent", proof: evidence.proof, token };
-      return await resolveDecision(actor, allowed ?? [], allowed !== null);
     } catch {
       return json({ error: "unavailable" }, 503);
     }
-    async function resolveDecision(actor, scopes2, validToken) {
-      const account = actor.kind === "direct" ? actor.account : actor.kind === "agent" && validToken ? actor.token?.account : void 0;
+    if (accepted !== "ok") return json({ error: accepted }, 400);
+    const actor = { kind: "agent", proof: evidence.proof, token };
+    return resolveDecision(
+      actor,
+      Array.isArray(allowed) ? allowed : [],
+      allowed === "unknown" ? "unknown" : allowed !== null
+    );
+    async function resolveDecision(actor2, scopes2, validToken) {
+      if (!match || !op || prohibited(op, actor2))
+        return json({ rule: "D02", error: "forbidden" }, 403);
+      const account = actor2.kind === "direct" ? actor2.account : actor2.kind === "agent" && validToken === true ? actor2.token?.account : void 0;
       let details = {};
-      if (account && (op.ownership === "required" || actor.kind === "agent" && op.agent.access === "conditional")) {
+      if (account && (op.ownership === "required" || actor2.kind === "agent" && op.agent.access === "conditional")) {
         if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
-        const found = await c.resolve(match, account);
+        let found;
+        try {
+          found = await c.resolve(match, account);
+        } catch {
+          return json({ rule: "D01", error: "unavailable" }, 503);
+        }
         if (!found) return json({ error: "not_found" }, 404);
         details = found;
       }
-      const rule = decide(match.service, op, actor, {
+      const rule = decide(op, actor2, {
         ...details,
         validToken,
         scopes: scopes2

@@ -1,6 +1,6 @@
 import { loadConfig } from "./config";
 import { OidcClient } from "./oidc";
-import { readSession } from "./session";
+import { clearSessionCookie, hasSessionCookie, readSession } from "./session";
 import { classify, isAuthorized, matchesAny } from "./policy";
 import { forwardToOrigin, fetchErrorPage } from "./origin";
 import {
@@ -89,9 +89,14 @@ async function handleRequest(
       policy_version: runtimePolicy.version,
       policy_source: runtimePolicy.source,
     });
-    return tier === "secured"
-      ? await unauthorized(request, config)
-      : oidc.startLogin(request, url);
+    const denied =
+      tier === "secured"
+        ? await unauthorized(request, config)
+        : await oidc.startLogin(request, url);
+    // A02: a cookie that reads as no session is stale (expired, revoked, forged); clear it.
+    if (hasSessionCookie(request))
+      denied.headers.append("set-cookie", clearSessionCookie());
+    return denied;
   }
   if (!isAuthorized(session, audience)) {
     console.info("authorization denied", {

@@ -11,7 +11,14 @@ import {
 import { signIn } from "../src/protocol/client";
 import { gateway, type Config } from "../src/protocol/resource";
 import { evaluate } from "../src/policy";
-import type { UserId } from "../src/domain";
+import { model } from "../src/catalogue";
+import {
+  owner as fixtureOwner,
+  other,
+  proof as fixtureProof,
+  issue as fixtureToken,
+} from "../src/fixtures";
+import type { Actor, Scope, Token, UserId } from "../src/domain";
 const origin = "https://shop.example",
   issuer = "https://issuer.example",
   client = "https://agent.example/client.json",
@@ -362,7 +369,7 @@ test("signed parameterised retail requests resolve authoritative ownership", asy
   expect((await handle(await request("/orders/123", token))).status).toBe(200);
   expect((await handle(await request("/orders/456", token))).status).toBe(403);
   expect((await handle(await request("/account/security", token))).status).toBe(
-    404,
+    403,
   );
   const { resolve, ...base } = config;
   const unresolved = gateway({ ...base, registry: compile(examples) });
@@ -436,7 +443,7 @@ test("signed task discovery is tokenless, uncached, replay protected and isolate
   expect(
     (await handle(new Request("https://other.example/poppy/tasks"))).status,
   ).toBe(400);
-  expect((await handle(await request("/accounts/1/balance"))).status).toBe(404);
+  expect((await handle(await request("/accounts/1/balance"))).status).toBe(403);
   expect(
     (
       await route(await request("/api/orders/O42", await issue()), {
@@ -469,7 +476,8 @@ function fixtureState(): Namespace {
     get: () => ({ fetch: (url, init) => state.fetch(new Request(url, init)) }),
   };
 }
-async function setupUnified() {
+// outage(): when true, the grant authority and the resource resolver throw.
+async function setupUnified(outage = () => false) {
   const { config } = sandbox();
   const read = (name: string) =>
     JSON.parse(readFileSync("examples/eds/" + name + ".json", "utf8"));
@@ -488,7 +496,14 @@ async function setupUnified() {
   };
   const handle = unified(publication, env, {
     ...config,
-    resolve: async () => ({ owner }),
+    active: async (t) => {
+      if (outage()) throw Error("grant authority unavailable");
+      return config.active(t);
+    },
+    resolve: async () => {
+      if (outage()) throw Error("resolver unavailable");
+      return { owner };
+    },
   });
   const cookie = async (sub = String(owner), age?: number) => {
     const cfg = loadConfig({
@@ -562,6 +577,9 @@ test("the same HTTP operation follows the order decision FSM for guests, owners,
       403,
     ],
     [browser("/api/products"), "D04", 200],
+    [await request("/api/account/security", await issue()), "D02", 403],
+    [await request("/api/orders/O42/refund", await issue()), "D02", 403],
+    [browser("/api/orders/O42/refund"), "D02", 403],
   ] as const) {
     const res = await handle(req);
     expect([res.status, (await res.json()).rule]).toEqual([status, rule]);
@@ -581,10 +599,6 @@ test("the same HTTP operation follows the order decision FSM for guests, owners,
     ).status,
   ).toBe(403);
   expect(
-    (await handle(await request("/api/account/security", await issue())))
-      .status,
-  ).toBe(404);
-  expect(
     (
       await handle(
         new Request(origin + read, {
@@ -596,6 +610,168 @@ test("the same HTTP operation follows the order decision FSM for guests, owners,
   expect((await handle(new Request(origin + "/%61pi/orders/O42"))).status).toBe(
     400,
   );
+});
+test("gateway answers match the spec's decision rules for every caller, operation and outage, and witness each gateway-owned A and D rule", async () => {
+  let down = false;
+  const { handle, cookie } = await setupUnified(() => down);
+  const paths = {
+    products: "/api/products",
+    read: "/api" + order,
+    cancel: "/api" + cancel,
+    security: "/api/account/security",
+    unknown: "/api/orders/O42/refund",
+  } as const;
+  const browser = (path: string, cookie?: string) =>
+    new Request(origin + path, {
+      method: path.endsWith("cancel") ? "POST" : "GET",
+      headers: { origin, ...(cookie ? { cookie } : {}) },
+    });
+  const plain = await cookie(),
+    s = initial(),
+    proof = fixtureProof(s),
+    token = (scopes: Scope[], account = fixtureOwner): Token => ({
+      ...fixtureToken(s, account),
+      scopes,
+    });
+  const agent =
+    (name: string, jwt?: () => Promise<string>) => async (p: string) =>
+      request(p, jwt && (await jwt()), { sid: "grid-" + name });
+  const callers: {
+    name: string;
+    http: (path: string) => Promise<Request>;
+    actor: Actor;
+    valid?: boolean;
+  }[] = [
+    { name: "guest", http: async (p) => browser(p), actor: { kind: "guest" } },
+    {
+      name: "direct",
+      http: async (p) => browser(p, plain),
+      actor: { kind: "direct", account: fixtureOwner, fresh: false },
+    },
+    {
+      name: "fresh",
+      http: async (p) => browser(p, await cookie(owner, 0)),
+      actor: { kind: "direct", account: fixtureOwner, fresh: true },
+    },
+    {
+      name: "other",
+      http: async (p) => browser(p, await cookie("C2")),
+      actor: { kind: "direct", account: other, fresh: false },
+    },
+    {
+      name: "tokenless",
+      http: agent("tokenless"),
+      actor: { kind: "agent", proof, token: null },
+    },
+    {
+      name: "reader",
+      http: agent("reader", () => issue()),
+      actor: { kind: "agent", proof, token: token(["orders:read"]) },
+      valid: true,
+    },
+    {
+      name: "wide",
+      http: agent("wide", () => issue({ scope: "orders:read orders:cancel" })),
+      actor: {
+        kind: "agent",
+        proof,
+        token: token(["orders:read", "orders:cancel"]),
+      },
+      valid: true,
+    },
+    {
+      name: "stranger",
+      http: agent("stranger", () => issue({ sub: "C2" })),
+      actor: { kind: "agent", proof, token: token(["orders:read"], other) },
+      valid: true,
+    },
+    {
+      name: "superseded",
+      http: agent("superseded", () => issue({ grant_version: 7 })),
+      actor: { kind: "agent", proof, token: token(["orders:read"]) },
+      valid: false,
+    },
+  ];
+  const status = {
+    D01: 503,
+    D02: 403,
+    D03: 401,
+    D04: 200,
+    D05: 401,
+    D06: 401,
+    D07: 403,
+    D08: 403,
+    D09: 403,
+    D10: 202,
+    D11: 200,
+  } as const;
+  const seen = new Set<string>();
+  for (const outage of [false, true]) {
+    down = outage;
+    for (const c of callers)
+      for (const op of Object.keys(paths) as (keyof typeof paths)[]) {
+        const rule = evaluate(
+          c.actor,
+          op,
+          {
+            owner: fixtureOwner,
+            validToken: c.valid ?? false,
+            scopes: c.valid ? ["orders:read", "orders:cancel"] : [],
+            approved: false,
+          },
+          !outage,
+        );
+        const res = await handle(await c.http(paths[op]));
+        expect(
+          [res.status, (await res.json()).rule],
+          [c.name, op, outage ? "outage" : "up"].join(" "),
+        ).toEqual([status[rule], rule]);
+        seen.add(rule);
+        if (c.actor.kind === "direct") seen.add("A01");
+        else if (c.actor.kind === "guest") seen.add("A02");
+        else seen.add("A04").add("A07");
+      }
+  }
+  down = false;
+  const rejected = async (rule: string, req: Request, error: string) => {
+    const res = await handle(req);
+    expect([res.status, (await res.json()).error], rule).toEqual([400, error]);
+    seen.add(rule);
+  };
+  await rejected(
+    "A03",
+    new Request(origin + paths.read, { headers: { "Poppy-Session": "x" } }),
+    "version_unsupported",
+  );
+  await rejected(
+    "A05",
+    new Request(origin + paths.read, {
+      headers: { "Poppy-Version": "1.0", "Poppy-Session": "bad" },
+    }),
+    "invalid_session",
+  );
+  await rejected(
+    "A08",
+    new Request(origin + paths.read, {
+      headers: { cookie: plain, "Poppy-Session": "bad" },
+    }),
+    "mixed_credentials",
+  );
+  const pinned = (jwt: string) => request(paths.read, jwt, { sid: "grid-pin" });
+  expect((await handle(await pinned(await issue()))).status).toBe(200);
+  await rejected(
+    "A06",
+    await pinned(await issue({ sub: "C2" })),
+    "session_ended",
+  );
+  // An ended session is reported before an authority outage (A06 before D01).
+  down = true;
+  await rejected("A06", await pinned(await issue()), "session_ended");
+  const gateway = model.machines
+    .flatMap((m): readonly { id: string; owner: string }[] => m.transitions)
+    .filter((t) => t.owner === "gateway" && /^[AD]/.test(t.id))
+    .map((t) => t.id);
+  expect(gateway.filter((id) => !seen.has(id))).toEqual([]);
 });
 test("replay and account pinning survive a fresh handler and a state failure cannot grant access", async () => {
   const { env, publication, handle, cookie } = await setupUnified();

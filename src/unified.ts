@@ -1,5 +1,9 @@
 import site from "./browser";
-import { readSession } from "./browser/session";
+import {
+  clearSessionCookie,
+  hasSessionCookie,
+  readSession,
+} from "./browser/session";
 import { loadConfig } from "./browser/config";
 import { gateway, type Config } from "./protocol/resource";
 import type { UserId } from "./domain";
@@ -48,7 +52,10 @@ export function unified(
     }),
   };
   const config = loadConfig(browserEnv);
-  const api = gateway({
+  // Requests whose session cookie was present but invalid (A02): the API answers
+  // them as a guest, and the response must also clear the stale cookie.
+  const stale = new WeakSet<Request>();
+  const poppy = gateway({
     ...authority,
     publication,
     origin,
@@ -57,7 +64,10 @@ export function unified(
     accept: state.accept,
     async browser(req) {
       const session = await readSession(req, config);
-      if (!session) return null;
+      if (!session) {
+        if (hasSessionCookie(req)) stale.add(req);
+        return null;
+      }
       // Sessions without a step-up record (mfaAt null) are never fresh.
       const mfaAt = session.mfaAt;
       const age =
@@ -72,6 +82,11 @@ export function unified(
       };
     },
   });
+  const api = async (req: Request) => {
+    const res = await poppy(req);
+    if (stale.has(req)) res.headers.append("set-cookie", clearSessionCookie());
+    return res;
+  };
   return (request: Request) =>
     route(request, {
       SITE_ORIGIN: origin,

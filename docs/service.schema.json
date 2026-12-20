@@ -57,6 +57,7 @@
               "public",
               "authenticated",
               "mfa",
+              "approval",
               "prohibited"
             ]
           },

@@ -16,7 +16,7 @@ For `GET /api/orders/O42`, an unauthenticated browser receives 401. A signed-in 
 
 For `POST /api/orders/O42/cancel`, a browser must send the exact site Origin and have recent MFA. The sample accepts an issuer-verified `amr` containing `mfa` with `auth_time` less than 300 seconds old. Verify that the provider associates that timestamp with the MFA event. The agent needs `orders:cancel`. Both receive a pending decision until confirmation. A 202 response does not enqueue or execute an order change.
 
-The [decision function](../src/policy.ts) is shared with the order FSM. The [transaction guard](../src/services/transaction.ts) rechecks ownership, policy, approval expiry and binding to the browser login or agent grant. A business service must load current authority and consume confirmation in the same transaction as a write. The sample Worker only returns decisions. There is no live MFA prompt, confirmation UI or fulfilment service.
+The [decision function](../src/policy.ts) is shared with the order FSM. The [transaction guard](../src/services/transaction.ts) rechecks ownership, policy, approval expiry and binding to the browser login or agent grant. A business service must load current authority and consume confirmation in the same transaction as a write. The sample Worker only returns decisions. There is no live MFA prompt, confirmation UI or fulfilment service. Step-up rules H06–H08 are modelled but unimplemented, so D09 returns 403 mfa_required.
 
 ## Configure a demonstration
 
@@ -46,7 +46,7 @@ A demo grant requires client, account, id, version, scopes and expires in Unix s
 
 ## Verification
 
-`npm run verify` type-checks the Worker, rebuilds the simulator and runs the suite. The [integration tests](../test/protocol.test.ts) use a local test issuer, signed credentials and SQLite. They compare direct and delegated HTTP decisions with the FSM, exercise login and logout, and check credential separation, replay, grant and ownership failures. The tests cover representative traces. The FSM does not verify every line of the OIDC implementation.
+`npm run verify` type-checks the Worker, rebuilds the simulator and runs the suite. The [integration tests](../test/protocol.test.ts) use a local test issuer, signed credentials and SQLite. They compare direct and delegated HTTP decisions with the FSM over every caller, operation and outage, exercise login and logout, and check credential separation, replay, grant and ownership failures. The [model boundary](../README.md#model-boundary) lists the rules the Worker is held to. These are tests, not proofs. The FSM does not verify every line of the OIDC implementation.
 
 - [Adobe BYO CDN setup](https://www.aem.live/docs/byo-cdn-setup)
 - [Adobe Cloudflare Worker setup](https://www.aem.live/docs/byo-cdn-cloudflare-worker-setup)

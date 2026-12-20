@@ -55,18 +55,31 @@ The optional browser smoke check uses Python Playwright with its installed Chrom
 
 ## Design
 
-- **src/catalogue.ts** describes the five machines, their 48 rules and 22 scenario requirements. State and rule unions derive from the literal catalogue. Edit the catalogue and guard implementation together. Regenerate JSON, diagrams and the browser bundle with `npm run build`.
+- **src/catalogue.ts** describes the five machines, their 48 rules and 22 scenario requirements. Each rule names its owner (see [Model boundary](#model-boundary)). State and rule unions derive from the literal catalogue. Edit the catalogue and guard implementation together. Regenerate JSON, diagrams and the browser bundle with `npm run build`.
 - **src/domain.ts** distinguishes the company account, PAP pairwise reference, client, session, grant and operation. The authenticated actor is a discriminated union. Branded evidence is a compile-time boundary only.
 - **src/engine.ts** implements the guards, state changes and typed effects. The exported target helper checks literal source/rule pairs. Dynamic dispatch checks row membership at runtime. State changes operate on a fresh draft. No ambient time, I/O or random input enters the reducer.
 - **src/events.ts** holds the simulator vocabulary and scripts. **src/fixtures.ts** supplies synthetic proofs and tokens. **ui/** contains a TypeScript view and HTML shell. It imports the TypeScript model and has no second decision engine.
 - **dist/model.json** and **docs/diagrams.md** are generated. The diagrams label edges with catalogue IDs. Consult the matching JSON entry for each condition.
-- **test/types.ts** checks five rejected programmes with @ts-expect-error. **test/engine.test.ts** checks expected transition subsequences and outcomes, rule witnesses, stale completions, approval binding, scope intersection and generated properties. fast-check prints the seed, shrink path and counterexample on failure. Preserve the seed and pass the failing path to the relevant fc.assert options to reproduce.
+- **test/types.ts** checks nine rejected programmes with @ts-expect-error. **test/engine.test.ts** checks expected transition subsequences and outcomes, rule witnesses, stale completions, approval binding, scope intersection and generated properties. fast-check prints the seed, shrink path and counterexample on failure. Preserve the seed and pass the failing path to the relevant fc.assert options to reproduce.
+
+## Model boundary
+
+Each catalogue rule has an `owner`. The runtime is held to the gateway rules. The other owners are obligations that the gateway relies on.
+
+| Owner | Rules | What holds it |
+|---|---|---|
+| gateway | A01–A08, D01–D11, H01–H05, H09 | This Worker. A grid test drives the real Worker and the catalogue's decision function over every caller, operation and outage, and witnesses each A and D rule over HTTP. The [conformance suite](test/gate-conformance) covers login, callback and logout |
+| issuer | G01–G09 | The OAuth issuer and grant store, through `active(token)`. See the [integration steps](docs/protocols.md) |
+| service | T01–T11 | The business service, through `commitGuard` and a durable store. See [prepare, approve and commit](docs/service-contracts.md#prepare-approve-and-commit) |
+| unimplemented | H06–H08 | Step-up challenges. D09 returns 403 mfa_required instead |
+
+These checks are tests, not proofs. Nothing here model-checks the catalogue or proves that the Worker refines it.
 
 ## Example
 
 ```js
 import { replay, advance, stamp, transition } from './dist/engine.js'
-const approved = replay('connect grant expand allow cancel approve')
+const approved = replay('connect grant expand allow cancel login step mfa approve')
 const request = stamp(approved, 'commit')
 const closed = advance(approved, 'disconnect')
 const stale = transition(closed, request) // no new effects
@@ -77,7 +90,7 @@ Use advance for fresh synthetic events. Retain the original stamp across asynchr
 
 ## Boundaries
 
-The offline simulator fixture models one browser, one agent client and one operation at a time. MFA confirmation represents a successful independent company challenge. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Protocol verification runs separately in the Phase 4 sandbox. The Worker uses durable session state. Business transactions still require durable storage and real provider configuration. Never use the fixture as an authentication service.
+The offline simulator fixture models one browser, one agent client and one operation at a time. The account holder approves only while signed in with fresh MFA. The UI accepts only known event names and computes state again on import, ignoring recorded evidence. Imported older logs may therefore produce updated decisions. Token expiry is 15 simulated minutes and approval expiry is five. Protocol verification runs separately in the Phase 4 sandbox. The Worker uses durable session state. Business transactions still require durable storage and real provider configuration. Never use the fixture as an authentication service.
 
-Generated tests sample event sequences and serialised races. They do not prove distributed atomicity or protocol conformance. Transition coverage reports which rules ran, independently of source-line coverage. No live account or order is involved.
+Generated tests sample event sequences and serialised races. They do not prove distributed atomicity or protocol conformance. The witness test fails if any rule never runs, independently of source-line coverage. No live account or order is involved.
 

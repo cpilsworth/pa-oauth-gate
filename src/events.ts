@@ -49,11 +49,12 @@ export const labels = {
 const base = "connect grant ",
   full = base + "expand allow ",
   proposal = full + "cancel ",
-  ready = proposal + "approve ",
+  // Approval needs the account holder signed in with fresh MFA.
+  ready = proposal + "login step mfa approve ",
   both =
     "guest login guest public read " +
     base +
-    "read cancel expand allow cancel approve ";
+    "read cancel expand allow cancel step mfa approve ";
 export const paths = [
   both + "commit done",
   both + "disconnect commit guest",
@@ -69,7 +70,7 @@ export const paths = [
   full + "security",
   "login secure step fail",
   ready + "change commit",
-  "login " + ready + "disconnect commit guest",
+  ready + "disconnect commit guest",
   ready + "commit commit done",
   base + "down",
   base + "read swap",

@@ -190,6 +190,28 @@ export function clearSessionCookie(): string {
   return serializeCookie(SESSION_COOKIE, "", { maxAge: 0 });
 }
 
+/**
+ * Whether the request carries a (non-empty) session cookie at all, valid or not.
+ * Combined with a null readSession() it identifies a stale cookie to clear (A02).
+ */
+export function hasSessionCookie(req: Request): boolean {
+  return !!parseCookies(req.headers.get("cookie"))[SESSION_COOKIE];
+}
+
+/**
+ * Revoke a session server-side: write the `logout:<jti>` marker until its exp and
+ * drop its KV id_token entry. Returns the id_token (for logout's id_token_hint),
+ * or null. Shared by logout and by login rotation (H04). The marker write is
+ * fail-closed: a state-store outage throws.
+ */
+export async function revokeSession(
+  session: ActiveSession,
+  config: Pick<SessionConfig, "kv"> & { marker?: Marker | undefined },
+): Promise<string | null> {
+  await requireMarker(config)("logout", session.jti, session.exp);
+  return takeSessionIdToken(session, config);
+}
+
 /** Resolve (and delete) the id_token kept in KV for a session's logout hint (M-3). */
 export async function takeSessionIdToken(
   session: Pick<Session, "jti"> | null,

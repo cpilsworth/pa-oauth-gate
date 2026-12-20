@@ -5,6 +5,11 @@ import { createMockOp } from "./mock-op";
 import { mintSessionCookie } from "../../src/browser/session";
 import { seedDiscovery, present } from "./helpers";
 
+const clearsSession = (res: Response) =>
+  res.headers
+    .getSetCookie()
+    .some((c) => /^__Host-gate_session=;/.test(c) && /Max-Age=0/i.test(c));
+
 const config = {
   // Same key-binding inputs and marker as the Worker under test (see entry.ts).
   issuer: env.OIDC_ISSUER,
@@ -109,5 +114,66 @@ describe("gate end-to-end", () => {
     });
     expect(securedRes.status).toBe(401);
     expect(securedRes.status).toBeLessThan(500);
+  });
+
+  it("A02 protected page with an expired session cookie → 302 to the IdP and clears the stale cookie", async () => {
+    const expired = await mintSessionCookie(
+      { sub: "user-123", groups: ["secure"] },
+      { ...config, sessionTtlSeconds: -60 },
+    );
+    const res = await SELF.fetch("https://www.example.com/members/x", {
+      redirect: "manual",
+      headers: { cookie: expired.split(";")[0] ?? "" },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/authorize");
+    expect(clearsSession(res)).toBe(true);
+    // The login attempt cookie is still set alongside the clearing cookie.
+    expect(res.headers.getSetCookie().length).toBe(2);
+  });
+
+  it("A02 protected and secured pages with a revoked session cookie clear it (302 / 401)", async () => {
+    const cookie = `__Host-gate_session=${await sessionCookie(["secure"])}`;
+    const ok = await SELF.fetch("https://www.example.com/api/orders", {
+      headers: { cookie },
+    });
+    expect(ok.status).toBe(200);
+    expect(clearsSession(ok)).toBe(false); // a valid session is never cleared
+    const logout = await SELF.fetch("https://www.example.com/.auth/logout", {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie },
+    });
+    expect(logout.status).toBe(302);
+
+    const page = await SELF.fetch("https://www.example.com/members/x", {
+      redirect: "manual",
+      headers: { cookie },
+    });
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toContain("/authorize");
+    expect(clearsSession(page)).toBe(true);
+
+    const secured = await SELF.fetch("https://www.example.com/api/orders", {
+      headers: { cookie },
+    });
+    expect(secured.status).toBe(401);
+    expect(secured.headers.get("location")).toBeNull();
+    expect(clearsSession(secured)).toBe(true);
+  });
+
+  it("A02 requests without a session cookie, and public-tier requests, get no clearing cookie", async () => {
+    const anon = await SELF.fetch("https://www.example.com/members/x", {
+      redirect: "manual",
+    });
+    expect(clearsSession(anon)).toBe(false);
+    const secured = await SELF.fetch("https://www.example.com/api/orders");
+    expect(secured.status).toBe(401);
+    expect(clearsSession(secured)).toBe(false);
+    const pub = await SELF.fetch("https://www.example.com/blog/post", {
+      headers: { cookie: "__Host-gate_session=stale" },
+    });
+    expect(pub.status).toBe(200);
+    expect(clearsSession(pub)).toBe(false);
   });
 });
