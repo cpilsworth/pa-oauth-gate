@@ -44,9 +44,19 @@ interface Env extends BrowserEnv {
   ACCOUNT_LINKS?: string;
 }
 async function authorities(env: Env): Promise<Authorities> {
-  const data = records.parse(
-    JSON.parse(env.DEMO_RECORDS ?? '{"grants":[],"resources":[]}'),
-  );
+  if (
+    env.COMMERCE_ORDERS === "true" &&
+    (!env.ACCOUNT_LINKS || env.RETAIL_DEMO === "true" || !env.COMMERCE_GRAPHQL)
+  )
+    throw Error(
+      "Commerce orders require a customer directory and exclusive order source",
+    );
+  const data =
+    env.COMMERCE_ORDERS === "true"
+      ? { grants: [], resources: [] }
+      : records.parse(
+          JSON.parse(env.DEMO_RECORDS ?? '{"grants":[],"resources":[]}'),
+        );
   let demo: Authorities["demo"];
   if (env.RETAIL_DEMO === "true") {
     const rows = data.resources.filter((r) => r.service === "retail");

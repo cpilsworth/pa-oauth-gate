@@ -2,6 +2,10 @@
 
 `https://pa-oauth-gate.cpilsworth.workers.dev`. Pages come from `main--poppy--cpilsworth.aem.live`, and browser sign-in uses the `dev-37naouno` Auth0 tenant, as in oidc-worker-gate.
 
+## Adobe Commerce
+
+Commerce is disabled by default. Start with the [sandbox credential proof](commerce-proof.md), then follow the [staged rollout](../../docs/commerce.md) and [order acceptance test](commerce-smoke.md).
+
 ## Automatic deployment
 
 The [workflow](../../.github/workflows/verify.yml) deploys `pa-oauth-gate` after verification succeeds on a push to `main`, including a merged pull request. Pull requests and manual workflow runs only verify. Deployments run one at a time. A superseded commit skips the upload.

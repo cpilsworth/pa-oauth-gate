@@ -53,7 +53,16 @@ export function connection(e: CommerceEnv) {
 }
 export type Connection = ReturnType<typeof connection>;
 export function commerceConfig(e: CommerceEnv) {
-  if (!e.COMMERCE_GRAPHQL) return;
+  if (
+    e.COMMERCE_ORDERS !== undefined &&
+    !["true", "false"].includes(e.COMMERCE_ORDERS)
+  )
+    throw Error("Invalid Commerce order mode");
+  if (!e.COMMERCE_GRAPHQL) {
+    if (e.COMMERCE_ORDERS === "true")
+      throw Error("Missing Commerce connection");
+    return;
+  }
   const key = e.COMMERCE_TOKEN_KEY,
     scope = (e.SCOPES || "openid profile email").split(/\s+/);
   if (
@@ -70,8 +79,8 @@ export function commerceConfig(e: CommerceEnv) {
     ? grants.parse(JSON.parse(e.COMMERCE_GRANTS || "[]"))
     : [];
   if (
-    new Set(active.map((g) => JSON.stringify([g.client, g.id, g.version])))
-      .size !== active.length
+    new Set(active.map((g) => JSON.stringify([g.id, g.version]))).size !==
+    active.length
   )
     throw Error("Duplicate Commerce grant");
   return {

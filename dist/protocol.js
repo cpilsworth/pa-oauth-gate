@@ -950,12 +950,29 @@ function gateway(c) {
       if (!match || !op || prohibited(op, actor2))
         return json({ rule: "D02", error: "forbidden" }, 403);
       const account = actor2.kind === "direct" ? actor2.account : actor2.kind === "agent" && validToken === true ? actor2.token?.account : void 0;
+      if (c.commerceOrders && actor2.kind === "agent" && account && match.service === "retail") {
+        const preliminary = decide(op, actor2, {
+          owner: account,
+          validToken,
+          scopes: scopes2
+        });
+        if (preliminary === "D08")
+          return json(
+            { rule: "D08", error: "insufficient_scope" },
+            403,
+            'Bearer error="insufficient_scope", scope="' + challenge + '"'
+          );
+      }
       let details = {};
       if (account && (op.ownership === "required" || actor2.kind === "agent" && op.agent.access === "conditional")) {
         if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
         let found;
         try {
-          found = await c.resolve(match, account);
+          found = await c.resolve(
+            match,
+            account,
+            actor2.kind === "guest" ? void 0 : actor2
+          );
         } catch {
           return json({ rule: "D01", error: "unavailable" }, 503);
         }

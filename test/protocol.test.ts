@@ -463,14 +463,18 @@ import { unified } from "../src/unified";
 import { mintSessionCookie } from "../src/browser/session";
 import { loadConfig } from "../src/browser/config";
 import { channel } from "../src/channel";
-function fixtureState(): Namespace {
+import type { CommerceEnv } from "../src/commerce/config";
+function fixtureState(env: CommerceEnv = {}): Namespace {
   const db = new DatabaseSync(":memory:");
-  const state = new GateState({
-    storage: {
-      sql: { exec: (q, ...args) => db.prepare(q).all(...args) },
-      transactionSync: (fn) => fn(),
+  const state = new GateState(
+    {
+      storage: {
+        sql: { exec: (q, ...args) => db.prepare(q).all(...args) },
+        transactionSync: (fn) => fn(),
+      },
     },
-  });
+    env,
+  );
   return {
     idFromName: (name) => name,
     get: () => ({ fetch: (url, init) => state.fetch(new Request(url, init)) }),
@@ -1608,5 +1612,290 @@ test("negotiation logging rejects untrusted labels, tolerates logger failure and
     expect(log).toHaveBeenCalledTimes(4);
   } finally {
     log.mockRestore();
+  }
+});
+async function commerceFixture(readOnly = false) {
+  const f = await retailFixture();
+  const env = {
+    COMMERCE_GRAPHQL: "https://na1-sandbox.api.commerce.adobe.com/test/graphql",
+    COMMERCE_STORE: "default",
+    COMMERCE_IMS_CLIENT_ID: "test",
+    COMMERCE_IMS_CLIENT_SECRET: "mock",
+    COMMERCE_IMS_SCOPES: "openid",
+    COMMERCE_TOKEN_KEY: "k".repeat(44),
+    COMMERCE_ORDERS: "true",
+    COMMERCE_GRANTS: JSON.stringify([
+      readOnly ? { ...f.grant, scopes: ["orders:read"] } : f.grant,
+    ]),
+    RETAIL_DEMO: "false",
+  };
+  Object.assign(f.vars, env, { GATE_STATE: fixtureState(env) });
+  const counters = {
+    exchanges: 0,
+    revoked: 0,
+    cancels: 0,
+    reject: 0,
+    cartCalls: 0,
+  };
+  let nonce = "",
+    sub = "",
+    age = 0;
+  const orders = [
+    {
+      number: "10045",
+      id: "uid45",
+      status: "Processing",
+      order_date: "2026-12-22",
+      total: { grand_total: { value: 12.34, currency: "GBP" } },
+      items: [{ product_name: "Book", product_sku: "B", quantity_ordered: 2 }],
+    },
+  ];
+  const email = "alice@example.com";
+  const calls: { query: string; headers: Headers }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    if (url === issuer + "/.well-known/openid-configuration")
+      return Response.json(as);
+    if (url === as.jwks_uri) return Response.json(issuerKeys);
+    if (url === as.token_endpoint) {
+      const id_token = await new SignJWT({
+        nonce,
+        amr: ["mfa"],
+        auth_time: now() - age,
+        email,
+        email_verified: true,
+        name: "Alice Example",
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "issuer" })
+        .setIssuer(issuer)
+        .setSubject(sub)
+        .setAudience("web")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(server.privateKey);
+      return Response.json({ id_token });
+    }
+    if (url === "https://ims-na1.adobelogin.com/ims/token/v3")
+      return Response.json({ access_token: "service-only", expires_in: 3600 });
+    if (url !== env.COMMERCE_GRAPHQL) throw Error("Unexpected destination");
+    const { query, variables } = JSON.parse(String(init.body));
+    const headers = new Headers(init.headers);
+    calls.push({ query, headers });
+    const reply = (data: unknown) =>
+      Response.json({ data }, { headers: { "set-cookie": "upstream=bad" } });
+    if (query.includes("mutation Exchange")) {
+      if (
+        headers.get("authorization") !== "Bearer service-only" ||
+        variables.customer.email !== email
+      )
+        throw Error();
+      counters.exchanges++;
+      const token = await new SignJWT({})
+        .setJti(crypto.randomUUID())
+        .setExpirationTime("1h")
+        .setProtectedHeader({ alg: "HS256" })
+        .sign(new Uint8Array(32));
+      return reply({ exchangeExternalCustomerToken: { token } });
+    }
+    if (query.includes("query Identity"))
+      return reply({ customer: { id: "u1", email } });
+    if (query.includes("mutation Revoke")) {
+      counters.revoked++;
+      return reply({ revokeCustomerToken: { result: true } });
+    }
+    if (query.includes("query History") || query.includes("query Detail"))
+      return reply({
+        customer: {
+          orders: {
+            items: orders.filter(
+              (o) => !variables || o.number === variables.id,
+            ),
+          },
+        },
+      });
+    if (query.includes("mutation Confirm")) {
+      if (variables.id !== "uid45" || !variables.reason) throw Error();
+      counters.cancels++;
+      return reply({ cancelOrder: { order: { status: "Canceled" } } });
+    }
+    if (query.includes("createGuestCart"))
+      return reply({ createGuestCart: { cart: { id: "guest" } } });
+    if (query.includes("mergeCarts"))
+      return reply({ mergeCarts: { id: "saved", total_quantity: 2 } });
+    counters.cartCalls++;
+    if (counters.reject-- > 0)
+      return Response.json({
+        errors: [{ extensions: { category: "graphql-authorization" } }],
+      });
+    return reply({ customerCart: { id: "saved" } });
+  });
+  const signIn = async (subject = "alice", mfaAge = 0) => {
+    sub = subject;
+    age = mfaAge;
+    const start = await f.handle(new Request(origin + "/members"));
+    const params = new URL(start.headers.get("location")!).searchParams;
+    nonce = params.get("nonce")!;
+    const res = await f.handle(
+      new Request(
+        origin + "/.auth/callback?code=once&state=" + params.get("state"),
+        {
+          headers: { cookie: start.headers.get("set-cookie")!.split(";")[0]! },
+        },
+      ),
+    );
+    expect(res.status).toBe(302);
+    return res.headers.get("set-cookie")!.split(";")[0]!;
+  };
+  const signal = (cookie: string) =>
+    f.web("/api/commerce/session", undefined, cookie);
+  const gql = (cookie: string, query: string) =>
+    f.web("/api/commerce/graphql", { query }, cookie);
+  return { ...f, signIn, counters, calls, signal, gql };
+}
+test("Commerce: guest basket, lazy OIDC exchange, one token per session and logout", async () => {
+  try {
+    const { gql, signIn, signal, counters, calls, web, agent } =
+      await commerceFixture();
+    expect((await gql("", "{customerCart{id}}")).status).toBe(401);
+    const guest = await gql("", "mutation {createGuestCart{cart{id}}}");
+    expect(guest.status).toBe(200);
+    expect(calls[0]!.headers.has("authorization")).toBe(false);
+    const cookie = await signIn();
+    expect(counters.exchanges).toBe(0);
+    const [a, b] = await Promise.all([signal(cookie), signal(cookie)]);
+    for (const r of [a, b])
+      expect(await r.json()).toEqual({ signedIn: true, firstname: "Alice" });
+    expect(counters.exchanges).toBe(1);
+    const result = await gql(
+      cookie,
+      'mutation {mergeCarts(source_cart_id:"guest",destination_cart_id:"saved"){id total_quantity}}',
+    );
+    expect(await result.json()).toEqual({
+      data: { mergeCarts: { id: "saved", total_quantity: 2 } },
+    });
+    expect(result.headers.has("set-cookie")).toBe(false);
+    expect(result.headers.get("cache-control")).toContain("no-store");
+    expect(calls.at(-1)!.headers.get("authorization")).toMatch(/^Bearer ey/);
+    expect([...calls.at(-1)!.headers.keys()]).toEqual([
+      "authorization",
+      "content-type",
+      "store",
+    ]);
+    expect((await agent("/api/commerce/graphql")).status).toBe(400);
+    await expect((await signal(await signIn("bob"))).json()).resolves.toEqual({
+      signedIn: false,
+    });
+    expect(counters.exchanges).toBe(1);
+    expect((await web("/.auth/logout", {}, cookie)).status).toBe(302);
+    expect(counters.revoked).toBe(1);
+    expect(await (await signal(cookie)).json()).toEqual({ signedIn: false });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test("Commerce: stale MFA, one refresh then unavailable without guest fallback", async () => {
+  try {
+    const { signIn, gql, counters } = await commerceFixture();
+    const cookie = await signIn("alice", 301);
+    const denied = await gql(
+      cookie,
+      "mutation {cancelOrder(input:{order_id:1}){order{status}}}",
+    );
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: "mfa_required" });
+    counters.reject = 1;
+    expect((await gql(cookie, "{customerCart{id}}")).status).toBe(200);
+    expect(counters.exchanges).toBe(2);
+    counters.reject = 2;
+    expect((await gql(cookie, "{customerCart{id}}")).status).toBe(503);
+    expect(counters.exchanges).toBe(3);
+    expect(counters.cartCalls).toBe(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test("Commerce: customer orders, scoped agent, one cancellation and grant revocation", async () => {
+  try {
+    const { web, manage, agent, signIn, counters, gql, signal, calls } =
+      await commerceFixture();
+    const cookie = await signIn();
+    const list = await web("/api/orders", undefined, cookie);
+    expect(await list.json()).toMatchObject({
+      orders: [
+        {
+          id: "10045",
+          totalMinor: 1234,
+          items: [{ name: "Book", quantity: 2 }],
+        },
+      ],
+    });
+    expect((await web("/orders/10045", undefined, cookie)).status).toBe(200);
+    expect(
+      (await web("/api/orders/10045", undefined, await signIn("bob"))).status,
+    ).toBe(404);
+    expect((await agent("/api/orders/O42")).status).toBe(404);
+    expect((await agent("/api/orders/10045")).status).toBe(200);
+    expect(counters.exchanges).toBe(2);
+    expect(
+      calls
+        .find((c) => c.query.includes("History"))!
+        .headers.get("authorization"),
+    ).not.toBe(calls.at(-1)!.headers.get("authorization"));
+    expect(
+      (
+        await gql(
+          cookie,
+          "mutation {cancelOrder(input:{order_id:1}){order{status}}}",
+        )
+      ).status,
+    ).toBe(403);
+    const proposed = await agent("/api/orders/10045/cancel");
+    expect(proposed.status).toBe(202);
+    const { approval } = await proposed.json();
+    const confirm = () => manage({ kind: "approve", id: approval.id }, cookie);
+    const first = await confirm();
+    expect(first.status).toBe(200);
+    expect(await (await confirm()).json()).toEqual(await first.json());
+    expect(counters.cancels).toBe(1);
+    expect(
+      (await manage({ kind: "revoke", id: "G1", version: 1 }, cookie)).status,
+    ).toBe(200);
+    expect(counters.revoked).toBe(1);
+    expect((await agent("/api/orders/10045")).ok).toBe(false);
+    expect(await (await signal(cookie)).json()).toEqual({
+      signedIn: true,
+      firstname: "Alice",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Commerce: a read-only grant cannot propose, reach GraphQL or see another order", async () => {
+  try {
+    const { agent, signal, signIn, counters, calls } =
+      await commerceFixture(true);
+    await signal(await signIn());
+    expect((await agent("/api/orders/10045")).status).toBe(200);
+    expect((await agent("/api/orders/99999")).status).toBe(404);
+    const before = calls.length;
+    expect((await agent("/api/orders/10045/cancel")).status).toBe(403);
+    expect((await agent("/api/commerce/session")).status).toBe(400);
+    expect(calls).toHaveLength(before);
+    expect(counters.cancels).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test("Commerce: account switch revokes the old token and keeps a safe checkout return path", async () => {
+  try {
+    const { web, signal, signIn, counters } = await commerceFixture();
+    const cookie = await signIn();
+    await signal(cookie);
+    const swap = await web("/.auth/switch?returnTo=/checkout", {}, cookie);
+    expect(swap.status).toBe(302);
+    expect(counters.revoked).toBe(1);
+    expect(await (await signal(cookie)).json()).toEqual({ signedIn: false });
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

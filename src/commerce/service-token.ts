@@ -8,7 +8,7 @@ export function serviceToken(c: Connection) {
       "https://ims-na1.adobelogin.com/ims/token/v3",
       {
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(10000),
         body: new URLSearchParams({
           grant_type: "client_credentials",

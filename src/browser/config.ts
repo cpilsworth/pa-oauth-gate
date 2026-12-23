@@ -34,6 +34,7 @@ export function loadConfig(env: GateEnv): GateConfig {
     clientId: required(env, "CLIENT_ID"),
     clientSecret,
     marker: env.marker,
+    onLogin: env.onLogin,
     profileName: env.PROFILE_NAME,
     redirectUri: required(env, "REDIRECT_URI"),
     scopes: env.SCOPES || "openid profile email",

@@ -40,7 +40,7 @@ export class OidcClient {
     if (!session) return error(401, "login_required");
     const path = url.searchParams.get("returnTo") ?? "/account/security";
     if (
-      !/^\/(?:account(?:\/security)?|orders(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?)?)$/.test(
+      !/^\/(?:checkout|account(?:\/security)?|orders(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?)?)$/.test(
         path,
       )
     )
@@ -60,7 +60,12 @@ export class OidcClient {
     if (session) await revokeSession(session, this.config);
     const response = await this.startLogin(
       req,
-      new URL("/.auth/session", url),
+      new URL(
+        url.searchParams.get("returnTo") === "/checkout"
+          ? "/checkout"
+          : "/.auth/session",
+        url,
+      ),
       undefined,
       true,
     );

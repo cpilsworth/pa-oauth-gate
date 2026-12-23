@@ -29,6 +29,7 @@
     "profile": "node scripts/publish-profile.ts"
   },
   "dependencies": {
+    "graphql": "^16.15.0",
     "jose": "^6.3.1",
     "oauth4webapi": "^3.8.9",
     "zod": "^4.6.7"

@@ -28,6 +28,7 @@ import { decide } from "../policy";
 import { channel } from "../channel";
 import { retail } from "../services/examples";
 export interface Config {
+  commerceOrders?: boolean;
   retail?: (
     req: Request,
     match: Match,
@@ -46,6 +47,7 @@ export interface Config {
   resolve?: (
     match: Match,
     account: UserId,
+    actor?: Exclude<Actor, { kind: "guest" }>,
   ) => Promise<{ owner?: UserId; facts?: Facts } | null>;
   agentKeys: JSONWebKeySet;
   issuerKeys: JSONWebKeySet;
@@ -327,6 +329,24 @@ export function gateway(c: Config) {
           : actor.kind === "agent" && validToken === true
             ? actor.token?.account
             : undefined;
+      if (
+        c.commerceOrders &&
+        actor.kind === "agent" &&
+        account &&
+        match.service === "retail"
+      ) {
+        const preliminary = decide(op, actor, {
+          owner: account,
+          validToken,
+          scopes,
+        });
+        if (preliminary === "D08")
+          return json(
+            { rule: "D08", error: "insufficient_scope" },
+            403,
+            'Bearer error="insufficient_scope", scope="' + challenge + '"',
+          );
+      }
       let details: { owner?: UserId; facts?: Facts } = {};
       if (
         account &&
@@ -336,7 +356,11 @@ export function gateway(c: Config) {
         if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
         let found: Awaited<ReturnType<typeof c.resolve>>;
         try {
-          found = await c.resolve(match, account);
+          found = await c.resolve(
+            match,
+            account,
+            actor.kind === "guest" ? undefined : actor,
+          );
         } catch {
           return json({ rule: "D01", error: "unavailable" }, 503);
         }

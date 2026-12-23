@@ -71,6 +71,12 @@ export interface GateEnv {
   PROFILE_NAME?: string | undefined;
   OIDC_CACHE?: unknown;
   marker?: Marker | undefined;
+  onLogin?:
+    | ((
+        session: Session & { jti: string },
+        claims: Record<string, unknown>,
+      ) => Promise<void>)
+    | undefined;
 }
 
 /** Inputs bound into the derived cookie signing keys. */
@@ -84,6 +90,12 @@ export interface CookieKeyConfig {
 
 export interface SessionConfig extends CookieKeyConfig {
   marker?: Marker | undefined;
+  onLogin?:
+    | ((
+        session: Session & { jti: string },
+        claims: Record<string, unknown>,
+      ) => Promise<void>)
+    | undefined;
   kv?: KvStore | null | undefined;
   groupsClaim?: string | undefined;
   audienceMap?: AudienceMap | undefined;

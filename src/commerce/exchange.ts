@@ -52,9 +52,10 @@ export async function graphql(
     method: "POST",
     headers,
     body: JSON.stringify(doc),
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(timeout),
   });
+  if (r.status >= 300 && r.status < 400) throw Error("Redirect refused");
   const body = (await r.json()) as Result["body"];
   if (
     !body ||

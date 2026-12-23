@@ -26,7 +26,7 @@ export async function orderRead(
     !source.resolve
   )
     return "unavailable";
-  const record = await source.resolve(match, customer.account);
+  const record = await source.resolve(match, customer.account, customer);
   if (!record) return "deny";
   const rule = decide(match.operation, customer, {
     ...record,
