@@ -296,7 +296,16 @@ export async function handleOrders(
   }
   if (a.expires <= now()) return invalid();
   const [row] = await orders(v, p, a.ref);
-  if (!row || !row.facts.cancellable) return invalid();
+  const invalidate = () => {
+    v.sql.exec(
+      "UPDATE commerce_approvals SET state='invalid' WHERE id=? AND state='pending'",
+      a.id,
+    );
+  };
+  if (!row || !row.facts.cancellable) {
+    invalidate();
+    return invalid();
+  }
   // Consume and record the intent together. No network I/O in SQLite.
   const claimed = v.storage.transactionSync(() => {
     if (!fresh(cmd) || !v.valid(p) || a.expires <= now()) return false;
@@ -311,6 +320,9 @@ export async function handleOrders(
         binding: a.expected,
       },
     );
+    // A changed order or grant permanently invalidates this intent, even if
+    // the same details are restored before the five-minute deadline.
+    if (check === "cancel") invalidate();
     if (check !== "commit") return false;
     return !![
       ...v.sql.exec(

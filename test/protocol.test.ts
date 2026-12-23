@@ -1749,7 +1749,7 @@ async function commerceFixture(readOnly = false) {
     f.web("/api/commerce/session", undefined, cookie);
   const gql = (cookie: string, query: string) =>
     f.web("/api/commerce/graphql", { query }, cookie);
-  return { ...f, signIn, counters, calls, signal, gql };
+  return { ...f, signIn, counters, calls, signal, gql, orders };
 }
 test("Commerce: guest basket, lazy OIDC exchange, one token per session and logout", async () => {
   try {
@@ -1895,6 +1895,29 @@ test("Commerce: account switch revokes the old token and keeps a safe checkout r
     expect(swap.status).toBe(302);
     expect(counters.revoked).toBe(1);
     expect(await (await signal(cookie)).json()).toEqual({ signedIn: false });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Commerce: changing an order permanently invalidates outstanding approval", async () => {
+  try {
+    const { agent, web, manage, signIn, counters, orders } =
+      await commerceFixture();
+    const cookie = await signIn();
+    expect((await web("/api/orders", undefined, cookie)).status).toBe(200);
+    const { approval } = await (await agent("/api/orders/10045/cancel")).json();
+    const confirm = () => manage({ kind: "approve", id: approval.id }, cookie);
+    const total = orders[0]!.total.grand_total;
+    const price = total.value;
+    total.value = price + 1;
+    expect((await confirm()).status).toBe(409);
+    total.value = price;
+    expect((await confirm()).status).toBe(409);
+    expect((await (await manage(undefined, cookie)).json()).approvals).toEqual(
+      [],
+    );
+    expect(counters.cancels).toBe(0);
   } finally {
     vi.unstubAllGlobals();
   }
