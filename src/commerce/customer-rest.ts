@@ -26,10 +26,17 @@ const record = z.object({
   email: z.string(),
   website_id: z.int().positive().optional(),
 });
-const results = z.object({
-  items: z.array(record),
-  total_count: z.int().nonnegative().optional(),
-});
+const results = z.union([
+  z.object({
+    items: z.array(record),
+    total_count: z.int().nonnegative().optional(),
+  }),
+  // The fields filter turns an empty items array into null. Require an explicit
+  // zero count so an ambiguous response never leads to customer creation.
+  z
+    .object({ items: z.null(), total_count: z.literal(0) })
+    .transform(() => ({ items: [], total_count: 0 })),
+]);
 
 export async function customerToken(
   c: Connection,

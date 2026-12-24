@@ -51,6 +51,7 @@ test.each([200, 401, 403, 302])(
 );
 
 import { customerToken, ExchangeFailure } from "../src/commerce/customer-rest";
+import { exchange } from "../src/commerce/exchange";
 import { Conflict } from "../src/commerce/binding";
 const buyer = {
   email: "buyer+demo@example.org",
@@ -58,7 +59,7 @@ const buyer = {
   lastname: "Smith",
 };
 const customer = { email: buyer.email, id: 17, website_id: 1 };
-function simulate(items: unknown[], deny = "") {
+function simulate(items: unknown[] | null, deny = "", total_count?: number) {
   const calls: { url: URL; init: RequestInit }[] = [];
   vi.stubGlobal("fetch", async (raw: string, init: RequestInit) => {
     if (raw.startsWith("https://ims-na1.adobelogin.com/"))
@@ -70,7 +71,8 @@ function simulate(items: unknown[], deny = "") {
         { message: "private " + buyer.email },
         { status: 403 },
       );
-    if (url.pathname.endsWith("/search")) return Response.json({ items });
+    if (url.pathname.endsWith("/search"))
+      return Response.json({ items, total_count });
     if (url.pathname.endsWith("/customers")) return Response.json(customer);
     return Response.json("customer-token");
   });
@@ -105,6 +107,31 @@ test("REST creates only on first use and requests a token for the returned ID", 
     vi.unstubAllGlobals();
   }
 });
+test("REST treats null items with a zero count as no match", async () => {
+  const calls = simulate(null, "", 0);
+  try {
+    expect((await customerToken(config, buyer)).customerId).toBe("17");
+    expect(calls.map((c) => c.init.method)).toEqual(["GET", "POST", "POST"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test.each([undefined, 1])(
+  "REST never creates for null items with total_count %s",
+  async (total) => {
+    const calls = simulate(null, "", total);
+    try {
+      const error = await customerToken(config, buyer).catch((e) => e);
+      expect(error).toBeInstanceOf(ExchangeFailure);
+      expect(error.diagnostic).toBe(
+        "IMS succeeded, REST search HTTP 200, reason=unexpected_response",
+      );
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 test.each([
   { items: [] },
   { items: [{ ...customer, id: 18 }] },
@@ -141,3 +168,40 @@ test.each([
     vi.unstubAllGlobals();
   }
 });
+
+test.each([
+  ["17", buyer.email, true],
+  [btoa("17"), buyer.email, true],
+  ["18", buyer.email, false],
+  [btoa("18"), buyer.email, false],
+  [btoa("17"), "other@example.org", false],
+])(
+  "exchange compares GraphQL ID %s and email %s with the REST customer",
+  async (id, email, ok) => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const token = "e30." + btoa(JSON.stringify({ exp })) + ".x";
+    const queries: string[] = [];
+    vi.stubGlobal("fetch", async (raw: string, init: RequestInit) => {
+      if (raw.startsWith("https://ims-na1.adobelogin.com/"))
+        return Response.json({ access_token: "privileged", expires_in: 3600 });
+      if (raw.endsWith("/token")) return Response.json(token);
+      if (raw.endsWith("/graphql")) {
+        queries.push(String(init.body));
+        return Response.json({ data: { customer: { id, email } } });
+      }
+      return Response.json({ items: [customer], total_count: 1 });
+    });
+    try {
+      const result = exchange(config, buyer);
+      if (ok) expect((await result).customerId).toBe("17");
+      else {
+        await expect(result).rejects.toThrow(
+          "Commerce customer identity mismatch",
+        );
+        expect(queries.at(-1)).toContain("revokeCustomerToken");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);

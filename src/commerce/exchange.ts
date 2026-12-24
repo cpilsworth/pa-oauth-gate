@@ -97,11 +97,13 @@ export async function exchange(
       id?: string | number;
       email?: string;
     };
+    // REST returns the numeric ID. ACCS GraphQL returns the same ID in base64.
+    const ids = [customerId, btoa(customerId)];
     if (
       res.status !== 200 ||
       res.body.errors?.length ||
       !user ||
-      (user.id != null && String(user.id) !== customerId) ||
+      (user.id != null && !ids.includes(String(user.id))) ||
       user.email?.toLowerCase() !== input.email
     )
       throw Error("Commerce customer identity mismatch");
