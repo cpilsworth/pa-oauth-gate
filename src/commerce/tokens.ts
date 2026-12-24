@@ -2,6 +2,7 @@ import type { Storage } from "../state";
 import type { CommerceConfig, Grant } from "./config";
 import { binding, bind, Conflict, type Sql } from "./binding";
 import {
+  diagnostic,
   exchange,
   graphql,
   revoke,
@@ -189,7 +190,15 @@ export class Vault {
     if (!identity) throw new Conflict();
     const expected = binding(this.sql, p.account)?.customer_id;
     if (p.grant && !expected) throw new Conflict();
-    const fresh = await exchange(this.config, identity, expected);
+    const fresh = await exchange(this.config, identity, expected).catch(
+      (e) => {
+        console.warn({
+          event: "commerce.exchange_failed",
+          reason: diagnostic(e),
+        });
+        throw e;
+      },
+    );
     try {
       const { ciphertext, iv } = await seal(await this.key, label, fresh.token);
       this.storage.transactionSync(() => {

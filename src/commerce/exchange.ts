@@ -1,5 +1,6 @@
 import type { Connection } from "./config";
-import { customerToken } from "./customer-rest";
+import { Conflict } from "./binding";
+import { customerToken, ExchangeFailure } from "./customer-rest";
 import { decodeJwt } from "jose";
 import { z } from "zod";
 export type Identity = { email: string; firstname: string; lastname: string };
@@ -77,6 +78,19 @@ export async function revoke(c: Connection, token: string) {
   } catch {
     /* expiry remains bounded */
   }
+}
+const safeMessages = [
+  "IMS rejected the credential",
+  "Unexpected Commerce token lifetime",
+  "Commerce customer identity mismatch",
+];
+// Fixed text only. Other errors may contain URLs with an email address.
+export function diagnostic(e: unknown) {
+  if (e instanceof Conflict) return "Conflicting customer identity or website";
+  if (e instanceof ExchangeFailure) return e.diagnostic;
+  return e instanceof Error && safeMessages.includes(e.message)
+    ? e.message
+    : "Transport or unexpected response";
 }
 export async function exchange(
   c: Connection,

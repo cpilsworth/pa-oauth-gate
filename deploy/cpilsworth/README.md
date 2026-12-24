@@ -4,7 +4,7 @@
 
 ## Adobe Commerce
 
-Commerce is disabled by default. Start with the [sandbox credential proof](commerce-proof.md), then follow the [staged rollout](../../docs/commerce.md) and [order acceptance test](commerce-smoke.md).
+The Commerce connection is configured with orders off. Set `COMMERCE_IMS_ORG`, `COMMERCE_IMS_CLIENT_ID`, `COMMERCE_IMS_CLIENT_SECRET` and `COMMERCE_TOKEN_KEY` as Worker secrets. Without a valid client ID, client secret and token key, Commerce stays off. Tracing is off because customer search URLs contain an email address. Start with the [sandbox credential proof](commerce-proof.md), then follow the [staged rollout](../../docs/commerce.md) and [order acceptance test](commerce-smoke.md).
 
 ## Automatic deployment
 

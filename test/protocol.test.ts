@@ -1796,6 +1796,32 @@ test("Commerce: guest basket, lazy OIDC exchange, one token per session and logo
     vi.unstubAllGlobals();
   }
 });
+test("Commerce: a denied exchange returns 503 and logs only a safe reason", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { signIn, signal } = await commerceFixture();
+    const upstream = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.includes("/V1/customers/search")
+        ? Response.json({ message: "alice@example.com" }, { status: 403 })
+        : upstream(url, init),
+    );
+    const res = await signal(await signIn());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "commerce_unavailable" });
+    expect(warn.mock.calls).toEqual([
+      [
+        {
+          event: "commerce.exchange_failed",
+          reason: "IMS succeeded, REST search HTTP 403, reason=refused",
+        },
+      ],
+    ]);
+  } finally {
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 test("Commerce: stale MFA, one refresh then unavailable without guest fallback", async () => {
   try {
     const { signIn, gql, counters } = await commerceFixture();

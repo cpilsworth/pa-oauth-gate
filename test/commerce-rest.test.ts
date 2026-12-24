@@ -51,7 +51,7 @@ test.each([200, 401, 403, 302])(
 );
 
 import { customerToken, ExchangeFailure } from "../src/commerce/customer-rest";
-import { exchange } from "../src/commerce/exchange";
+import { diagnostic, exchange } from "../src/commerce/exchange";
 import { Conflict } from "../src/commerce/binding";
 const buyer = {
   email: "buyer+demo@example.org",
@@ -205,3 +205,11 @@ test.each([
     }
   },
 );
+test("exchange diagnostics never include text from unknown errors", () => {
+  expect(diagnostic(Error("fetch failed for " + buyer.email))).toBe(
+    "Transport or unexpected response",
+  );
+  expect(diagnostic(new ExchangeFailure("token", 403, "refused"))).toBe(
+    "IMS succeeded, REST token HTTP 403, reason=refused",
+  );
+});
