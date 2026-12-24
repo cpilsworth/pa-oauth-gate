@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { inspect, parseRequest } from "../src/commerce/proxy";
 import { commerceConfig } from "../src/commerce/config";
-import { ExchangeFailure, identity } from "../src/commerce/exchange";
+import { identity } from "../src/commerce/exchange";
 import {
   keyFor,
   seal,
@@ -136,39 +136,4 @@ test("the binding is unique across accounts and survives the hourly cleanup", ()
   expect(() => bind(sql, "B", "1", "b@example.com", 4)).toThrow(Conflict);
   expect(() => bind(sql, "B", "2", "a@example.com", 4)).toThrow(Conflict);
   db.close();
-});
-
-test.each([
-  [200, "graphql-authorization", "You do not have permission", "permission"],
-  [200, "", "Cannot query field token", "schema"],
-  [200, "graphql-input", "Bad address", "input"],
-  [401, "", "invalid access token", "authentication"],
-  [403, "", "", "permission"],
-  [429, "", "", "rate_limited"],
-  [503, "", "", "upstream_error"],
-  [200, "private", "unknown", "unclassified"],
-] as const)(
-  "exchange diagnostic restricts upstream details (%s %s %s)",
-  (status, category, message, reason) => {
-    const error = new ExchangeFailure({
-      status,
-      body: {
-        errors: [
-          {
-            message: message + " buyer@example.com secret",
-            extensions: { category, code: "sensitive" },
-          },
-        ],
-      },
-    });
-    expect(error.diagnostic).toBe(
-      "IMS succeeded, exchange HTTP " + status + ", reason=" + reason,
-    );
-    expect(error.message).toBe("Commerce exchange refused");
-  },
-);
-test("exchange distinguishes missing token from a permission error", () => {
-  expect(
-    new ExchangeFailure({ status: 200, body: { data: {} } }).diagnostic,
-  ).toContain("reason=missing_token");
 });

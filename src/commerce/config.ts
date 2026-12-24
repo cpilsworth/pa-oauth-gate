@@ -2,6 +2,7 @@ import { z } from "zod";
 export interface CommerceEnv {
   COMMERCE_GRAPHQL?: string;
   COMMERCE_STORE?: string;
+  COMMERCE_WEBSITE_ID?: string;
   COMMERCE_IMS_CLIENT_ID?: string;
   COMMERCE_IMS_CLIENT_SECRET?: string;
   COMMERCE_IMS_SCOPES?: string;
@@ -49,7 +50,20 @@ export function connection(e: CommerceEnv) {
     !scopes?.trim()
   )
     throw Error("Missing or invalid Commerce connection");
-  return { url, store, client, secret, scopes, org: e.COMMERCE_IMS_ORG };
+  const website = z.coerce
+    .number()
+    .int()
+    .positive()
+    .parse(e.COMMERCE_WEBSITE_ID ?? "1");
+  return {
+    url,
+    store,
+    client,
+    secret,
+    scopes,
+    website,
+    org: e.COMMERCE_IMS_ORG,
+  };
 }
 export type Connection = ReturnType<typeof connection>;
 export function commerceConfig(e: CommerceEnv) {

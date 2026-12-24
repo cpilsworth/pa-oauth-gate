@@ -2,11 +2,12 @@
 import { connection, type CommerceEnv } from "../../src/commerce/config";
 import {
   exchange,
-  ExchangeFailure,
   graphql,
   identity,
   revoke,
 } from "../../src/commerce/exchange";
+import { ExchangeFailure } from "../../src/commerce/customer-rest";
+import { Conflict } from "../../src/commerce/binding";
 import { checkRest } from "./prove-rest";
 async function main() {
   const c = connection(process.env as CommerceEnv);
@@ -39,7 +40,9 @@ async function main() {
       !(r.body.data?.customerCart as { id?: string })?.id
     )
       throw Error("Customer cart unavailable");
-    console.log("PASS  IMS, exchange, matching customer and customer cart");
+    console.log(
+      "PASS  IMS, REST customer token, matching customer and customer cart",
+    );
   } finally {
     await revoke(c, token);
   }
@@ -47,18 +50,20 @@ async function main() {
 main().catch((e) => {
   console.error(
     "Commerce proof failed",
-    e instanceof ExchangeFailure
-      ? e.diagnostic
-      : [
-            "IMS rejected the credential",
-            "Unexpected Commerce token lifetime",
-            "Commerce customer identity mismatch",
-            "Customer cart unavailable",
-            "Select a sandbox and authorised test customer first",
-            "Missing or invalid Commerce connection",
-          ].includes(e?.message)
-        ? e.message
-        : "Transport or unexpected response",
+    e instanceof Conflict
+      ? "Conflicting customer identity or website"
+      : e instanceof ExchangeFailure
+        ? e.diagnostic
+        : [
+              "IMS rejected the credential",
+              "Unexpected Commerce token lifetime",
+              "Commerce customer identity mismatch",
+              "Customer cart unavailable",
+              "Select a sandbox and authorised test customer first",
+              "Missing or invalid Commerce connection",
+            ].includes(e?.message)
+          ? e.message
+          : "Transport or unexpected response",
   );
   process.exitCode = 1;
 });

@@ -1676,28 +1676,32 @@ async function commerceFixture(readOnly = false) {
     }
     if (url === "https://ims-na1.adobelogin.com/ims/token/v3")
       return Response.json({ access_token: "service-only", expires_in: 3600 });
-    if (url !== env.COMMERCE_GRAPHQL) throw Error("Unexpected destination");
-    const { query, variables } = JSON.parse(String(init.body));
-    const headers = new Headers(init.headers);
-    calls.push({ query, headers });
-    const reply = (data: unknown) =>
-      Response.json({ data }, { headers: { "set-cookie": "upstream=bad" } });
-    if (query.includes("mutation Exchange")) {
+    if (
+      url.startsWith(env.COMMERCE_GRAPHQL.replace("/graphql", "/V1/customers/"))
+    ) {
       if (
-        headers.get("authorization") !== "Bearer service-only" ||
-        variables.customer.email !== email
+        new Headers(init.headers).get("authorization") !== "Bearer service-only"
       )
         throw Error();
+      if (url.includes("/search?"))
+        return Response.json({ items: [{ id: 1, email }] });
+      if (!url.endsWith("/1/token")) throw Error();
       counters.exchanges++;
       const token = await new SignJWT({})
         .setJti(crypto.randomUUID())
         .setExpirationTime("1h")
         .setProtectedHeader({ alg: "HS256" })
         .sign(new Uint8Array(32));
-      return reply({ exchangeExternalCustomerToken: { token } });
+      return Response.json(token);
     }
+    if (url !== env.COMMERCE_GRAPHQL) throw Error("Unexpected destination");
+    const { query, variables } = JSON.parse(String(init.body));
+    const headers = new Headers(init.headers);
+    calls.push({ query, headers });
+    const reply = (data: unknown) =>
+      Response.json({ data }, { headers: { "set-cookie": "upstream=bad" } });
     if (query.includes("query Identity"))
-      return reply({ customer: { id: "u1", email } });
+      return reply({ customer: { id: "1", email } });
     if (query.includes("mutation Revoke")) {
       counters.revoked++;
       return reply({ revokeCustomerToken: { result: true } });

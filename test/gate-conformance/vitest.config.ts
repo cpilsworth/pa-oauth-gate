@@ -32,7 +32,6 @@ export default defineConfig({
           if (url.hostname === "ims-na1.adobelogin.com")
             return Response.json({ access_token: "service", expires_in: 3600 });
           if (url.hostname === "test-sandbox.api.commerce.adobe.com") {
-            const { query } = (await request.json()) as { query: string };
             const token =
               "e30." +
               Buffer.from(
@@ -41,12 +40,18 @@ export default defineConfig({
               ".test";
             const auth = request.headers.get("authorization");
             if (
-              query.includes("mutation Exchange") &&
-              auth === "Bearer service"
+              auth === "Bearer service" &&
+              url.pathname.endsWith("/customers/search")
             )
               return Response.json({
-                data: { exchangeExternalCustomerToken: { token } },
+                items: [{ id: 1, email: "test@example.org" }],
               });
+            if (
+              auth === "Bearer service" &&
+              url.pathname.endsWith("/customers/1/token")
+            )
+              return Response.json(token);
+            const { query } = (await request.json()) as { query: string };
             if (!auth?.startsWith("Bearer e30."))
               return new Response("Unauthorised", { status: 401 });
             if (query.includes("query Identity"))

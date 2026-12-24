@@ -187,7 +187,9 @@ export class Vault {
     }
     const identity = await this.identity(p);
     if (!identity) throw new Conflict();
-    const fresh = await exchange(this.config, identity);
+    const expected = binding(this.sql, p.account)?.customer_id;
+    if (p.grant && !expected) throw new Conflict();
+    const fresh = await exchange(this.config, identity, expected);
     try {
       const { ciphertext, iv } = await seal(await this.key, label, fresh.token);
       this.storage.transactionSync(() => {

@@ -2,7 +2,7 @@
 
 ## Release decision
 
-The Commerce integration is off by default. An ordinary Auth0 login continues to work without an Adobe exchange. Run the [sandbox proof](../deploy/cpilsworth/commerce-proof.md) first. This implementation assumes that Adobe accepts an IMS server-to-server bearer for the external customer mutation and returns a JWT with an expiry and a customer with a stable ID. These are tenant checks. If any check fails, keep the feature off and confirm the supported exchange credential and schema with Adobe. Do not use a manually copied customer token.
+The Commerce integration is off by default. An ordinary Auth0 login continues to work without an Adobe exchange. Run the [sandbox proof](../deploy/cpilsworth/commerce-proof.md) first. The Worker implements the server side of [Adobe's storefront SSO flow](https://developer.adobe.com/commerce/extensibility/app-development/use-cases/social-login-sso). Only Admin REST calls use the IMS credential. Grant customer search and creation plus Customer > Manage > Actions > Retrieve tokens (`Magento_Customer::retrieve_tokens`). Keep the integration disabled until the sandbox proof passes. Treat the REST search URL as sensitive because its filter contains an email address. Exclude outbound URLs from logs and tracing.
 
 1. Use a staging gate and a separate GateState namespace, OAuth callback and test directory. Point its EDS origin at the Poppy branch. Never send production sessions to a preview. Keep one Commerce tenant and website per gate partition (site and issuer). Migrating tenants requires a fresh partition or an audited state migration.
 2. Configure the gate below. Deploy first with Commerce orders off. Verify the JSON session and basket through the gate. Update the separately authored EDS `public.default.commerce-core-endpoint` to the absolute same-origin gate URL ending in `/api/commerce/graphql`. Retain `headers.all.Store`. The client also pins the effective core endpoint when the published config is cached. Catalogue Service stays separate.
@@ -16,6 +16,7 @@ In the deployment's `cloudflare.config.ts`, add only non-secret settings to `wor
 | Setting | Value |
 | --- | --- |
 | COMMERCE_GRAPHQL | Exact HTTPS tenant GraphQL URL in the proof. Leave unset to disable. |
+| COMMERCE_WEBSITE_ID | Numeric website for new customers, default 1. Check against the selected store before enabling. The default customer group is assigned by Commerce. |
 | COMMERCE_STORE | Store code, e.g. `default` |
 | COMMERCE_IMS_CLIENT_ID, COMMERCE_IMS_SCOPES | Client ID and exact scope list from Developer Console |
 | COMMERCE_IMS_ORG | Optional Adobe organisation ID |
@@ -31,7 +32,7 @@ Each Commerce grant has `id`, `version`, `account`, `client`, `expires` (Unix se
 
 ## Identity and operations
 
-- Only a linked browser account with verified email can start a binding. Login saves minimal encrypted claims. The first Commerce use exchanges the credential, checks the returned email and customer ID, then binds them. A Commerce outage during exchange returns 503. The session endpoint only exposes sign-in and first name.
+- Only a linked browser account with verified email can start a binding. Login saves minimal encrypted claims. The Worker searches by exact email. An empty first search creates a customer using a one-use random password, which is discarded. Existing bindings require the same REST customer ID before minting. Agents never create customers. After token issuance the Worker checks the GraphQL customer email and any available GraphQL customer ID against the REST record. Ambiguous matches fail closed. A Commerce outage during exchange returns 503. The session endpoint only exposes sign-in and first name.
 - Tokens and identity inputs are encrypted in GateState. The binding table retains the email to support delegated exchange. Restrict operator access. No token goes into a response, browser storage or an agent credential. Logout, switch, rotation and grant revocation invalidate local authority and attempt remote revocation. The hourly alarm removes expired cache entries.
 - To repair an email change, independently verify the Auth0 subject, gate account, old and new email and the same immutable Commerce customer ID. Suspend the account links, revoke all affected sessions and grants and clear outstanding approvals. Use a controlled, reviewed migration inside the correct GateState partition. Update the email only if account, existing customer ID and old email all match and no other row owns the new email. Require exactly one changed row. Record the operator and ticket, restore links and require a fresh login. A different customer ID requires separate ownership review. There is no public rebinding endpoint.
 - Order URLs use the upper-cased Commerce order number. Private UIDs stay server-side for cancellation. `/api/orders` returns the latest 20 orders for the browser's customer. Agents may read a specific authorised order or propose cancellation. They cannot use the browser GraphQL proxy.
