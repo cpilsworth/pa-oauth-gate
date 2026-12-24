@@ -2,7 +2,7 @@
 
 Run this before enabling the integration. The exchange can create a customer and the lookup can create a basket. Use an authorised sandbox test mailbox only. This check does not place or cancel orders.
 
-Use Node 24. Keep the following in a private file outside the repo with owner-only permissions. Replace the blank values locally with the server-to-server credential and test address. Use the exact scopes from Developer Console. Omit the organisation if unnecessary.
+Use Node 24. Keep the following in a private file outside the repo with owner-only permissions. Replace the blank values locally with the server-to-server credential and test address. Use the exact scopes from Developer Console. Include the organisation ID from that same project for the REST check.
 
 ```dotenv
 COMMERCE_PROOF=sandbox
@@ -38,3 +38,13 @@ Update the commerce-identity branch and rerun with the same private file. Share 
 | unclassified | Check the corresponding Commerce logs privately using the time of the attempt. |
 
 Never paste the environment file, response body or tokens into chat or a pull request.
+
+## Read-only IMS control
+
+After an exchange authentication error, check the same tenant independently. In the shell, override the private file's mode for one run.
+
+```sh
+COMMERCE_PROOF=rest-only sh deploy/cpilsworth/prove-commerce.sh "$HOME/.config/pa-oauth-gate/commerce.env"
+```
+
+This requests only the product count using Adobe's [server-to-server REST authentication](https://developer.adobe.com/commerce/webapi/rest/authentication/). It prints the result classification and missing documented scope names. No customer email, mutation, product data or token is printed. A valid REST response confirms access to this endpoint only. A 401 suggests the tenant did not accept the credential. A 403 can mean the product resource is restricted. Check the project, organisation, tenant and assigned permissions before drawing conclusions. Do not broaden access just for the test. If REST succeeds and GraphQL still fails, confirm the supported external customer exchange method with Adobe before rollout.

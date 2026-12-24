@@ -7,8 +7,15 @@ import {
   identity,
   revoke,
 } from "../../src/commerce/exchange";
+import { checkRest } from "./prove-rest";
 async function main() {
   const c = connection(process.env as CommerceEnv);
+  if (process.env.COMMERCE_PROOF === "rest-only") {
+    const result = await checkRest(c);
+    console.log(result.ok ? "PASS" : "CHECK", result.message);
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
   const input = identity({
     email_verified: true,
     email: process.env.COMMERCE_TEST_EMAIL,
