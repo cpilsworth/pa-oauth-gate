@@ -29,8 +29,14 @@
     "profile": "node scripts/publish-profile.ts"
   },
   "dependencies": {
+    "graphql": "^16.15.0",
     "jose": "^6.3.1",
     "oauth4webapi": "^3.8.9",
     "zod": "^4.6.7"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true,
+    "workerd@1.20261210.1": true
   }
 }

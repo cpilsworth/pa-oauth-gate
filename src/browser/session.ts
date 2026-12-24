@@ -165,6 +165,9 @@ export async function mintSessionCookie(
     iat: now,
     exp: now + config.sessionTtlSeconds,
   };
+  await config
+    .onLogin?.(session, claims)
+    .catch(() => console.warn("Commerce session unavailable"));
   // Keep the id_token server-side in KV keyed by an opaque session id (M-3): only
   // the jti — not PII or a 1–2 KB token — lives in the browser cookie. handleLogout
   // resolves the jti back to the id_token for `id_token_hint` (H9). The id_token is

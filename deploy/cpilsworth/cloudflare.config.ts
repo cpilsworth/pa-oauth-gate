@@ -12,6 +12,14 @@ const site = "https://pa-oauth-gate.cpilsworth.workers.dev",
   agent = "https://smoke.invalid/client.json";
 const publicPaths = [
   "/",
+  "/products",
+  "/products/**",
+  "/cart",
+  "/checkout",
+  "/config.json",
+  "/media/**",
+  "/placeholders.json",
+  "/query-index.json",
   "/travel/",
   "/help/**",
   "/travel/help/**",
@@ -38,7 +46,9 @@ export default defineConfig({
     observability: {
       enabled: true,
       logs: { enabled: true, invocationLogs: false },
-      traces: { enabled: true, headSamplingRate: 0.01 },
+      // Fetch spans record full URLs. Commerce customer search URLs contain the
+      // shopper's email address.
+      traces: { enabled: false },
     },
     env: {
       SITE_ORIGIN: bindings.text(site),
@@ -118,6 +128,17 @@ export default defineConfig({
         }),
       ),
       POLICY_SOURCE: bindings.text("worker"),
+      // Worker secrets: COMMERCE_IMS_ORG, COMMERCE_IMS_CLIENT_ID,
+      // COMMERCE_IMS_CLIENT_SECRET, COMMERCE_TOKEN_KEY and ACCOUNT_LINKS.
+      COMMERCE_GRAPHQL: bindings.text(
+        "https://na1-sandbox.api.commerce.adobe.com/WRxH6QdfXZgiHr8XG8HUHQ/graphql",
+      ),
+      COMMERCE_STORE: bindings.text("default"),
+      COMMERCE_WEBSITE_ID: bindings.text("1"),
+      COMMERCE_IMS_SCOPES: bindings.text(
+        "openid, AdobeID, additional_info.projectedProductContext, email, profile, commerce.aco.ingestion, commerce.aco.admin, org.read, commerce.accs, additional_info.roles",
+      ),
+      COMMERCE_ORDERS: bindings.text("false"),
       ACCESS_POLICY: bindings.text(
         JSON.stringify({
           default_tier: "protected",

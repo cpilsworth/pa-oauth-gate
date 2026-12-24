@@ -1,3 +1,26 @@
+import { commerceConfig, type CommerceEnv } from "./commerce/config";
+import {
+  Vault,
+  commerceSchema,
+  cleanCommerce,
+  unavailable,
+  type Principal,
+} from "./commerce/tokens";
+import { proxy, type ProxyCommand, type Reply } from "./commerce/proxy";
+import { handleOrders, type OrderCommand, active } from "./commerce/orders";
+import type { Identity } from "./commerce/exchange";
+import { Conflict } from "./commerce/binding";
+type CommerceCommand =
+  | ProxyCommand
+  | OrderCommand
+  | { kind: "remember"; p: Principal; identity: Identity }
+  | {
+      kind: "active";
+      account: string;
+      client: string;
+      id: string;
+      version: number;
+    };
 import {
   retailSchema,
   retailTransaction,
@@ -20,7 +43,7 @@ export interface Storage {
   sql: {
     exec(
       query: string,
-      ...args: (string | number)[]
+      ...args: (string | number | Uint8Array | null)[]
     ): Iterable<Record<string, unknown>>;
   };
   getAlarm?(): Promise<number | null>;
@@ -36,7 +59,17 @@ export interface Namespace {
 // Private object, partitioned by site and issuer. Only verified proofs enter here.
 export class GateState {
   private storage: Storage;
-  constructor(ctx: { storage: Storage }) {
+  private vault?: Vault;
+  constructor(ctx: { storage: Storage }, env: CommerceEnv = {}) {
+    try {
+      const config = commerceConfig(env);
+      if (config) {
+        commerceSchema(ctx.storage.sql);
+        this.vault = new Vault(ctx.storage, config);
+      }
+    } catch {
+      console.warn("Commerce configuration unavailable");
+    }
     this.storage = ctx.storage;
     retailSchema(this.storage.sql);
     this.storage.sql.exec(
@@ -85,7 +118,9 @@ export class GateState {
   async alarm() {
     const { sql } = this.storage;
     const counts = this.storage.transactionSync(() => {
-      this.sweep(Math.floor(Date.now() / 1000));
+      const at = Math.floor(Date.now() / 1000);
+      this.sweep(at);
+      if (this.vault) cleanCommerce(sql, at);
       const [row] = sql.exec(
         "SELECT COUNT(*) AS total, COALESCE(SUM(ended),0) AS ended FROM sessions",
       );
@@ -97,14 +132,56 @@ export class GateState {
       };
     });
     console.info("Gate state counts", counts);
-    if (counts.active + counts.ended + counts.markers > 0)
+    if (
+      counts.active + counts.ended + counts.markers > 0 ||
+      (this.vault &&
+        [
+          ...sql.exec(
+            "SELECT 1 FROM commerce_tokens UNION ALL SELECT 1 FROM commerce_rate UNION ALL SELECT 1 FROM commerce_identity UNION ALL SELECT 1 FROM commerce_approvals UNION ALL SELECT 1 FROM commerce_revoked LIMIT 1",
+          ),
+        ].length)
+    )
       await this.storage.setAlarm?.(Date.now() + sweepMs);
   }
   async fetch(req: Request) {
-    const cmd = (await req.json()) as Command;
+    const cmd = (await req.json()) as
+      Command | { kind: "commerce"; input: CommerceCommand };
     if (this.storage.getAlarm && (await this.storage.getAlarm()) === null)
       await this.storage.setAlarm?.(Date.now() + sweepMs);
-    return Response.json(this.storage.transactionSync(() => this.apply(cmd)));
+    if (cmd.kind === "commerce") {
+      const c = cmd.input,
+        v = this.vault;
+      if (!v) return Response.json(unavailable());
+      try {
+        if (c.kind === "remember") {
+          await v.remember(c.p, c.identity);
+          return Response.json({ status: 200, body: {} });
+        }
+        if (c.kind === "proxy") return Response.json(await proxy(v, c));
+        if (!v.config.orders) return Response.json(unavailable());
+        if (c.kind === "active")
+          return Response.json({
+            status: 200,
+            body:
+              active(v, c.account).find(
+                (g) =>
+                  g.id === c.id &&
+                  g.client === c.client &&
+                  g.version === c.version,
+              )?.scopes ?? null,
+          });
+        return Response.json(await handleOrders(v, c));
+      } catch (e) {
+        if (e instanceof Conflict) {
+          console.warn("commerce_binding_conflict");
+          return Response.json({ status: 403, body: { error: "forbidden" } });
+        }
+        return Response.json(unavailable());
+      }
+    }
+    const value = this.storage.transactionSync(() => this.apply(cmd));
+    if (cmd.kind === "logout" && this.vault) await this.vault.forget(cmd.id);
+    return Response.json(value);
   }
   private apply(cmd: Command) {
     const now = Math.floor(Date.now() / 1000);
@@ -151,7 +228,9 @@ export class GateState {
   }
 }
 export function stateClient(ns: Namespace, partition: string) {
-  const run = async (cmd: Command) => {
+  const run = async (
+    cmd: Command | { kind: "commerce"; input: CommerceCommand },
+  ) => {
     const result = await ns
       .get(ns.idFromName(partition))
       .fetch("https://state.internal/", {
@@ -173,6 +252,9 @@ export function stateClient(ns: Namespace, partition: string) {
   };
   return {
     accept,
+    async commerce(input: CommerceCommand) {
+      return (await run({ kind: "commerce", input })) as Reply;
+    },
     async disconnected(grant: DemoGrant) {
       const result = await run({ kind: "disconnected", grant });
       if (typeof result !== "boolean") throw Error("Bad grant response");
