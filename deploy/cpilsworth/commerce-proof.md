@@ -23,3 +23,18 @@ sh deploy/cpilsworth/prove-commerce.sh "$HOME/.config/pa-oauth-gate/commerce.env
 ```
 
 The script exchanges an IMS client credential, verifies a stable customer ID and matching email, reads the customer basket and attempts to revoke the token. No credential, email, customer ID or cart ID is printed. If IMS succeeds but Commerce refuses the exchange, stop the rollout and verify SaaS access and the permitted integration with Adobe. A working REST credential alone is insufficient evidence.
+
+## If the exchange fails
+
+Update the commerce-identity branch and rerun with the same private file. Share only the diagnostic line. The reason is a local classification of the HTTP status and GraphQL error, including errors returned with HTTP 200.
+
+| Reason | Next check |
+| --- | --- |
+| permission or authentication | Confirm the credential belongs to the correct Adobe org and sandbox, has the intended Commerce API access, and is supported for this specific mutation. Keep the feature off pending confirmation. |
+| schema | Compare the mutation, input and output fields with the SaaS schema for this tenant. |
+| input | Verify the test customer's required fields and store configuration locally. |
+| missing_token | Verify the mutation response contract. |
+| rate_limited or upstream_error | Check service availability and wait before retrying. |
+| unclassified | Check the corresponding Commerce logs privately using the time of the attempt. |
+
+Never paste the environment file, response body or tokens into chat or a pull request.

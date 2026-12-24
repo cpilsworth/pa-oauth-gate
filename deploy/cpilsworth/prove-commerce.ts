@@ -2,6 +2,7 @@
 import { connection, type CommerceEnv } from "../../src/commerce/config";
 import {
   exchange,
+  ExchangeFailure,
   graphql,
   identity,
   revoke,
@@ -39,17 +40,18 @@ async function main() {
 main().catch((e) => {
   console.error(
     "Commerce proof failed",
-    [
-      "Commerce exchange refused",
-      "IMS rejected the credential",
-      "Unexpected Commerce token lifetime",
-      "Commerce customer identity mismatch",
-      "Customer cart unavailable",
-      "Select a sandbox and authorised test customer first",
-      "Missing or invalid Commerce connection",
-    ].includes(e?.message)
-      ? e.message
-      : "Transport or unexpected response",
+    e instanceof ExchangeFailure
+      ? e.diagnostic
+      : [
+            "IMS rejected the credential",
+            "Unexpected Commerce token lifetime",
+            "Commerce customer identity mismatch",
+            "Customer cart unavailable",
+            "Select a sandbox and authorised test customer first",
+            "Missing or invalid Commerce connection",
+          ].includes(e?.message)
+        ? e.message
+        : "Transport or unexpected response",
   );
   process.exitCode = 1;
 });

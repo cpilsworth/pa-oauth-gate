@@ -29,8 +29,57 @@ export interface Result {
   status: number;
   body: {
     data?: Record<string, unknown> | null;
-    errors?: { extensions?: { category?: string } }[];
+    errors?: {
+      message?: string;
+      extensions?: { category?: string; code?: string };
+    }[];
   };
+}
+// Only fixed labels and the HTTP status may leave the local proof.
+// Upstream messages can contain credentials, customer data or the query.
+export class ExchangeFailure extends Error {
+  readonly diagnostic: string;
+  constructor(result: Result) {
+    super("Commerce exchange refused");
+    const { status, body } = result;
+    const errors = Array.isArray(body.errors) ? body.errors : [];
+    const matches = (pattern: RegExp) =>
+      errors.some((e) =>
+        [e?.extensions?.category, e?.extensions?.code, e?.message].some(
+          (x) => typeof x === "string" && pattern.test(x),
+        ),
+      );
+    let reason = "unclassified";
+    if (status === 429) reason = "rate_limited";
+    else if (status >= 500) reason = "upstream_error";
+    else if (
+      matches(
+        /cannot query field|unknown (argument|type|field)|graphql_validation_failed|syntax error|is not defined by type|variable .* of type .* used in position/i,
+      )
+    )
+      reason = "schema";
+    else if (
+      status === 401 ||
+      matches(
+        /graphql-authentication|unauthenticated|invalid (access )?token|token (is )?expired/i,
+      )
+    )
+      reason = "authentication";
+    else if (
+      status === 403 ||
+      matches(
+        /graphql-authorization|forbidden|not authori[sz]ed|permission|access denied/i,
+      )
+    )
+      reason = "permission";
+    else if (
+      matches(/graphql-input|bad_user_input|invalid value|required field/i)
+    )
+      reason = "input";
+    else if (status === 200 && !errors.length) reason = "missing_token";
+    this.diagnostic =
+      "IMS succeeded, exchange HTTP " + status + ", reason=" + reason;
+  }
 }
 export async function graphql(
   c: Connection,
@@ -101,8 +150,15 @@ export async function exchange(c: Connection, input: Identity) {
   const token = (
     result.body.data?.exchangeExternalCustomerToken as { token?: string }
   )?.token;
-  if (!token || result.body.errors?.length || result.status !== 200)
-    throw Error("Commerce exchange refused");
+  if (
+    typeof token !== "string" ||
+    !token ||
+    result.body.errors?.length ||
+    result.status !== 200
+  ) {
+    if (typeof token === "string" && token) await revoke(c, token);
+    throw new ExchangeFailure(result);
+  }
   try {
     const exp = decodeJwt(token).exp;
     if (!exp || !Number.isSafeInteger(exp) || exp - 60 <= Date.now() / 1000)
