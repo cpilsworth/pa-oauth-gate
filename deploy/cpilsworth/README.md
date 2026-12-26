@@ -65,7 +65,7 @@ Check the following cases using two separate browser profiles.
 | Unlinked customer | 200 with no orders              | Empty history  | 403                      |
 | Signed out        | 401                             | Login redirect | Login redirect           |
 
-The Worker reads orders from Commerce with the customer's own token. It generates the order pages itself, so no customer data is authored in EDS. Cancellation requires recent MFA and a separate confirmation at `/account/security`.
+The Worker reads orders from Commerce with the customer's own token. It generates the order pages itself, so no customer data is authored in EDS. Cancellation requires recent MFA. When customers cancel their own order, the cancel page sends both the request and the confirmation, so they confirm once. An agent's request, or an order that changed since the page loaded, needs a separate confirmation at `/account/security`.
 
 ## Agent negotiation logs
 
