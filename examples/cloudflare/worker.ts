@@ -42,7 +42,7 @@ interface Env extends BrowserEnv {
   DEMO_RECORDS?: string;
   RETAIL_DEMO?: string;
   ACCOUNT_LINKS?: string;
-  // X-Robots-Tag for every response, e.g. "noindex, nofollow".
+  // X-Robots-Tag for every response except /robots.txt, e.g. "noindex, nofollow".
   ROBOTS_TAG?: string;
 }
 async function authorities(env: Env): Promise<Authorities> {
@@ -179,7 +179,9 @@ export default {
         );
       }
     });
-    if (!env.ROBOTS_TAG) return response;
+    // EDS owns /robots.txt, so it passes through unchanged.
+    if (!env.ROBOTS_TAG || new URL(request.url).pathname === "/robots.txt")
+      return response;
     const tagged = new Response(response.body, response);
     tagged.headers.set("x-robots-tag", env.ROBOTS_TAG);
     return tagged;

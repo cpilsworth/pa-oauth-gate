@@ -146,6 +146,16 @@ check(
   [home, login].map((res) => res.headers.get("x-robots-tag")),
   ["noindex, nofollow", "noindex, nofollow"],
 );
+const robots = await fetch(browser("/robots.txt"));
+check(
+  "robots.txt comes from EDS unchanged",
+  [
+    robots.status,
+    robots.headers.get("x-cache-tag")?.includes("/robots.txt") ?? false,
+    robots.headers.has("x-robots-tag"),
+  ],
+  [200, true, false],
+);
 const location = new URL(login.headers.get("location") ?? origin);
 check(
   "protected page redirects to Auth0 with PKCE",
