@@ -12,10 +12,10 @@ The [workflow](../../.github/workflows/verify.yml) deploys `pa-oauth-gate` after
 
 Configure [GitHub Actions secrets and variables](https://github.com/cpilsworth/pa-oauth-gate/settings/secrets/actions) for this repository.
 
-| Name | Storage | Purpose |
-| --- | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Actions secret | Cloudflare API token scoped to the target account with Workers Scripts Edit permission |
-| `CLOUDFLARE_ACCOUNT_ID` | Actions variable or secret | The account containing the existing Worker. A variable takes precedence. |
+| Name                    | Storage                    | Purpose                                                                                |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | Actions secret             | Cloudflare API token scoped to the target account with Workers Scripts Edit permission |
+| `CLOUDFLARE_ACCOUNT_ID` | Actions variable or secret | The account containing the existing Worker. A variable takes precedence.               |
 
 The deployment job checks out the verified commit, installs both lockfiles and builds the committed retail release with the Cloudflare CLI. Only the upload step receives Cloudflare credentials. It uses the validated build, disables resource provisioning and records the Git commit SHA on the Worker version. A separate step checks the public OAuth resource and exact issuer against the build, including any trailing slash. A failed metadata check after upload does not roll back the Worker.
 
@@ -39,6 +39,10 @@ npx cf deploy --secrets-file ~/.config/pa-oauth-gate/secrets.env
 
 `cf deploy` builds with Vite and the Cloudflare plugin. It reads [cloudflare.config.ts](cloudflare.config.ts) and needs both installed in this directory. The Worker entry is [examples/cloudflare/worker.ts](../../examples/cloudflare/worker.ts). `SITE_ORIGIN` and `OIDC_ISSUER` override the reviewed profile's placeholder origin and issuer.
 
+## Search engine indexing
+
+`ROBOTS_TAG` is sent as the `X-Robots-Tag` header on every response, including login redirects and errors. The demo uses `noindex, nofollow`. Without the setting, the Worker sends no such header, even if EDS does. Keep `/robots.txt` allowing crawlers: they must fetch a page to see the header.
+
 ## Link the browser customer
 
 The Auth0 issuer must match discovery exactly, including the trailing slash. This deployment and its smoke client use that value. Re-authenticate when migrating from the slashless issuer.
@@ -53,11 +57,11 @@ Configure only one browser subject per customer for the same issuer and client. 
 
 Check the following cases using two separate browser profiles.
 
-| Signed-in browser | GET /api/orders | /orders | Another customer's order |
-| --- | --- | --- | --- |
-| Linked customer | 200 with their latest 20 orders | Their orders | 404 |
-| Unlinked customer | 200 with no orders | Empty history | 403 |
-| Signed out | 401 | Login redirect | Login redirect |
+| Signed-in browser | GET /api/orders                 | /orders        | Another customer's order |
+| ----------------- | ------------------------------- | -------------- | ------------------------ |
+| Linked customer   | 200 with their latest 20 orders | Their orders   | 404                      |
+| Unlinked customer | 200 with no orders              | Empty history  | 403                      |
+| Signed out        | 401                             | Login redirect | Login redirect           |
 
 The Worker reads orders from Commerce with the customer's own token. It generates the order pages itself, so no customer data is authored in EDS. Cancellation requires recent MFA and a separate confirmation at `/account/security`.
 

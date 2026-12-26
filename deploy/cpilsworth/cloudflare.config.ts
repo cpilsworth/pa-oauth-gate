@@ -98,6 +98,7 @@ export default defineConfig({
         "openid, AdobeID, additional_info.projectedProductContext, email, profile, commerce.aco.ingestion, commerce.aco.admin, org.read, commerce.accs, additional_info.roles",
       ),
       COMMERCE_ORDERS: bindings.text("true"),
+      ROBOTS_TAG: bindings.text("noindex, nofollow"),
       ACCESS_POLICY: bindings.text(
         JSON.stringify({
           default_tier: "protected",
