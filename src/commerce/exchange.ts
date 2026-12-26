@@ -12,8 +12,9 @@ export function identity(
     !z.email().safeParse(claims.email).success
   )
     return;
+  // Auth0 uses the email address as the name of email and password sign-ups.
   const name = (v: unknown) =>
-    typeof v === "string" ? v.trim().slice(0, 120) : "";
+    typeof v === "string" && !v.includes("@") ? v.trim().slice(0, 120) : "";
   const [first, ...rest] = name(claims.name).split(/\s+/);
   return {
     email: String(claims.email).toLowerCase(),
