@@ -1614,6 +1614,26 @@ test("negotiation logging rejects untrusted labels, tolerates logger failure and
     log.mockRestore();
   }
 });
+test("ROBOTS_TAG marks pages, login redirects and errors without changing them", async () => {
+  const { vars } = await loggingFixture();
+  const get = (path: string, env: Parameters<typeof worker.fetch>[1]) =>
+    worker.fetch(new Request(origin + path, { redirect: "manual" }), env);
+  const tagged = { ...vars, ROBOTS_TAG: "noindex, nofollow" };
+  for (const [path, env] of [
+    ["/openapi.json", tagged],
+    ["/members/", tagged],
+    ["/openapi.json", { ...tagged, AGENT_JWKS: "invalid" }],
+  ] as const) {
+    const plain = await get(path, { ...env, ROBOTS_TAG: "" });
+    const res = await get(path, env);
+    expect(plain.headers.has("x-robots-tag")).toBe(false);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(res.status).toBe(plain.status);
+    expect(res.headers.getSetCookie()).toHaveLength(
+      plain.headers.getSetCookie().length,
+    );
+  }
+});
 async function commerceFixture(readOnly = false) {
   const f = await retailFixture();
   const env = {

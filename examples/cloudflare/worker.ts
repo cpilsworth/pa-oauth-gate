@@ -42,6 +42,8 @@ interface Env extends BrowserEnv {
   DEMO_RECORDS?: string;
   RETAIL_DEMO?: string;
   ACCOUNT_LINKS?: string;
+  // X-Robots-Tag for every response, e.g. "noindex, nofollow".
+  ROBOTS_TAG?: string;
 }
 async function authorities(env: Env): Promise<Authorities> {
   if (
@@ -153,7 +155,7 @@ async function authorities(env: Env): Promise<Authorities> {
 let current: Publication | undefined;
 export default {
   async fetch(request: Request, env: Env) {
-    return observeAgent(request, env, async (trace) => {
+    const response = await observeAgent(request, env, async (trace) => {
       try {
         current ??= await publish(
           {
@@ -177,5 +179,9 @@ export default {
         );
       }
     });
+    if (!env.ROBOTS_TAG) return response;
+    const tagged = new Response(response.body, response);
+    tagged.headers.set("x-robots-tag", env.ROBOTS_TAG);
+    return tagged;
   },
 };

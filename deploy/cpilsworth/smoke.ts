@@ -141,6 +141,11 @@ check(
   false,
 );
 const login = await fetch(browser("/members/"));
+check(
+  "public and protected pages are not indexed",
+  [home, login].map((res) => res.headers.get("x-robots-tag")),
+  ["noindex, nofollow", "noindex, nofollow"],
+);
 const location = new URL(login.headers.get("location") ?? origin);
 check(
   "protected page redirects to Auth0 with PKCE",
