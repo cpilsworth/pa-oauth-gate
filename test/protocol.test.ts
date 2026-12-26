@@ -1941,6 +1941,28 @@ test("Commerce: customer orders, scoped agent, one cancellation and grant revoca
   }
 });
 
+test("Commerce: a customer confirms their own cancellation of the order they were shown", async () => {
+  try {
+    const { web, manage, signIn, counters } = await commerceFixture();
+    const cookie = await signIn();
+    const shown = await (
+      await web("/api/orders/10045", undefined, cookie)
+    ).json();
+    const proposed = await web("/api/orders/10045/cancel", {}, cookie);
+    expect(proposed.status).toBe(202);
+    const { approval } = await proposed.json();
+    expect(approval.requestedBy).toBe("direct");
+    // The storefront compares these before it confirms on the customer's behalf.
+    expect(JSON.stringify(approval.order)).toBe(JSON.stringify(shown.order));
+    expect(counters.cancels).toBe(0);
+    const accept = { kind: "approve", id: approval.id };
+    expect((await manage(accept, await signIn())).status).toBe(404);
+    expect((await manage(accept, cookie)).status).toBe(200);
+    expect(counters.cancels).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 test("Commerce: a read-only grant cannot propose, reach GraphQL or see another order", async () => {
   try {
     const { agent, signal, signIn, counters, calls } =
