@@ -30,6 +30,20 @@ test("Commerce only uses verified email and whitelisted identity fields", () => 
     firstname: "Poppy",
     lastname: "Customer",
   });
+  expect(identity({ email, email_verified: true, name: email })).toEqual({
+    email,
+    firstname: "Poppy",
+    lastname: "Customer",
+  });
+  expect(
+    identity({
+      email,
+      email_verified: true,
+      name: email,
+      given_name: "Ann",
+      family_name: "Smith",
+    }),
+  ).toEqual({ email, firstname: "Ann", lastname: "Smith" });
   expect(commerceConfig({})).toBeUndefined();
   expect(() =>
     commerceConfig({ COMMERCE_GRAPHQL: "https://example.com" }),
