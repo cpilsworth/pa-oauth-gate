@@ -5,7 +5,8 @@
 //
 // AGENT_JWKS and ISSUER_JWKS hold throwaway smoke-test public keys (see
 // smoke.ts), not a real agent or issuer. Their private keys live outside the
-// repo, so DEMO_RECORDS grant reference decisions only.
+// repo. No agent can use Commerce orders until these are replaced and
+// COMMERCE_GRANTS is set.
 import { bindings, defineConfig, exports } from "cf/config";
 
 const site = "https://pa-oauth-gate.cpilsworth.workers.dev",
@@ -85,48 +86,6 @@ export default defineConfig({
           ],
         }),
       ),
-      DEMO_RECORDS: bindings.text(
-        JSON.stringify({
-          grants: [
-            {
-              client: agent,
-              account: "C1",
-              id: "G1",
-              version: 1,
-              scopes: ["orders:read", "orders:cancel"],
-              expires: 2000000000,
-            },
-            {
-              client: agent,
-              account: "C2",
-              id: "G2",
-              version: 1,
-              scopes: ["orders:read"],
-              expires: 2000000000,
-            },
-          ],
-          resources: [
-            {
-              service: "retail",
-              operation: "read",
-              params: { orderId: "O42" },
-              owner: "C1",
-            },
-            {
-              service: "retail",
-              operation: "cancel",
-              params: { orderId: "O42" },
-              owner: "C1",
-            },
-            {
-              service: "retail",
-              operation: "security",
-              params: {},
-              owner: "C1",
-            },
-          ],
-        }),
-      ),
       POLICY_SOURCE: bindings.text("worker"),
       // Worker secrets: COMMERCE_IMS_ORG, COMMERCE_IMS_CLIENT_ID,
       // COMMERCE_IMS_CLIENT_SECRET, COMMERCE_TOKEN_KEY and ACCOUNT_LINKS.
@@ -138,7 +97,7 @@ export default defineConfig({
       COMMERCE_IMS_SCOPES: bindings.text(
         "openid, AdobeID, additional_info.projectedProductContext, email, profile, commerce.aco.ingestion, commerce.aco.admin, org.read, commerce.accs, additional_info.roles",
       ),
-      COMMERCE_ORDERS: bindings.text("false"),
+      COMMERCE_ORDERS: bindings.text("true"),
       ACCESS_POLICY: bindings.text(
         JSON.stringify({
           default_tier: "protected",

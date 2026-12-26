@@ -4,7 +4,7 @@
 
 ## Adobe Commerce
 
-The Commerce connection is configured with orders off. Set `COMMERCE_IMS_ORG`, `COMMERCE_IMS_CLIENT_ID`, `COMMERCE_IMS_CLIENT_SECRET` and `COMMERCE_TOKEN_KEY` as Worker secrets. Without a valid client ID, client secret and token key, Commerce stays off. Tracing is off because customer search URLs contain an email address. Start with the [sandbox credential proof](commerce-proof.md), then follow the [staged rollout](../../docs/commerce.md) and [order acceptance test](commerce-smoke.md).
+Commerce sign-in, basket and orders are on. `/orders` shows the signed-in customer's sandbox orders. The synthetic order O42 is not available here; use the [local retail demo](../../docs/retail-demo.md) for it. Set `COMMERCE_IMS_ORG`, `COMMERCE_IMS_CLIENT_ID`, `COMMERCE_IMS_CLIENT_SECRET` and `COMMERCE_TOKEN_KEY` as Worker secrets. While orders are on, a missing or invalid client ID, client secret or token key stops the whole Worker, not just Commerce. To turn orders off, set `COMMERCE_ORDERS` to `false` in [cloudflare.config.ts](cloudflare.config.ts). Tracing is off because customer search URLs contain an email address. Start with the [sandbox credential proof](commerce-proof.md), then follow the [staged rollout](../../docs/commerce.md) and [order acceptance test](commerce-smoke.md).
 
 ## Automatic deployment
 
@@ -43,23 +43,23 @@ npx cf deploy --secrets-file ~/.config/pa-oauth-gate/secrets.env
 
 The Auth0 issuer must match discovery exactly, including the trailing slash. This deployment and its smoke client use that value. Re-authenticate when migrating from the slashless issuer.
 
-To demonstrate access to order O42, add ACCOUNT_LINKS to the external secrets file. Supply JSON following the [directory example](../../docs/cloudflare-eds.md#account-and-issuer-configuration). Use the configured Auth0 issuer and browser client, the verified subject of your chosen demo user, and account C1. Include rows for the smoke client `https://smoke.invalid/client.json` with subjects C1 and C2 mapped to their respective accounts. No real user is linked by default. The setting applies to both channels.
+Set `ACCOUNT_LINKS` as a Worker secret, following the [directory example](../../docs/cloudflare-eds.md#account-and-issuer-configuration). Use the configured Auth0 issuer and browser client and the full verified subject of each customer. Give each customer their own account. Include rows for the smoke client `https://smoke.invalid/client.json` with subjects C1 and C2. No real user is linked by default. Commerce also needs a verified email address.
 
 ### Check which account is active
 
 Open [Current sign-in](https://pa-oauth-gate.cpilsworth.workers.dev/.auth/session) in the browser that made the order request. The Worker checks its own session and shows only the sign-in time and a masked subject suffix. Use **Switch account** to revoke the current Worker session before requesting a new Auth0 login. Changing an identity in another application does not replace this session.
 
-For this demo, configure only one browser subject per customer for the same issuer and client. If multiple distinct browser subjects map to C1, the Worker denies all of those browser links. Agent links use a separate channel. Check the private directory against the full verified subject when setting up the owner. Never use a displayed suffix for authorisation.
+Configure only one browser subject per customer for the same issuer and client. If multiple distinct browser subjects map to one account, the Worker denies all of those browser links. Agent links use a separate channel. Check the private directory against the full verified subject when setting up the owner. Never use a displayed suffix for authorisation.
 
 Check the following cases using two separate browser profiles.
 
-| Signed-in browser | GET /api/orders/O42 | /orders | /orders/o42 |
+| Signed-in browser | GET /api/orders | /orders | Another customer's order |
 | --- | --- | --- | --- |
-| C1 owner | 200 D11 | O42 link | Order page |
-| Other or unlinked customer | 403 D07 | No O42 entry | 403 before the EDS request |
+| Linked customer | 200 with their latest 20 orders | Their orders | 404 |
+| Unlinked customer | 200 with no orders | Empty history | 403 |
 | Signed out | 401 | Login redirect | Login redirect |
 
-The Worker builds order history from the signed-in customer’s retail read records and checks each entry against the same read policy as the API. It ignores query-string customer IDs and authored sample rows. An unlinked customer sees an empty history. The O42 detail and cancellation templates are delivered by EDS only after the ownership check. Cancellation still requires separate authorisation. A decision-only response contains no order data. EDS sample rows are static and the Worker protects only traffic routed through it. Keep real customer data out of authored content, including page titles, fragments and indexes.
+The Worker reads orders from Commerce with the customer's own token. It generates the order pages itself, so no customer data is authored in EDS. Cancellation requires recent MFA and a separate confirmation at `/account/security`.
 
 ## Agent negotiation logs
 
@@ -67,8 +67,8 @@ Workers Logs are enabled in this configuration. After deployment, follow the [ag
 
 ## Smoke test
 
-`node smoke.ts` checks the live Worker: discovery documents, page forwarding, the OIDC redirect with PKCE, stale-cookie clearing, every caller × operation API decision against the catalogue's decision function, and the A-machine rejections, replay and session pinning. It exits with 1 on any mismatch.
+`node smoke.ts` checks the live Worker: discovery documents, page forwarding, the OIDC redirect with PKCE, stale-cookie clearing, every caller × operation API decision against the catalogue's decision function, and the A-machine rejections, and replay. It exits with 1 on any mismatch.
 
-It signs agent requests with throwaway keys from `~/.config/pa-oauth-gate/smoke-keys.json`. Their public halves are `AGENT_JWKS` and `ISSUER_JWKS` in the config, and `DEMO_RECORDS` holds the matching demo grants for accounts C1 and C2. These are reference decisions only: replace the keys and records with a real agent registry and grant store before production. Rotating the keys means regenerating the file and redeploying.
+It signs agent requests with throwaway keys from `~/.config/pa-oauth-gate/smoke-keys.json`. Their public halves are `AGENT_JWKS` and `ISSUER_JWKS` in the config. No Commerce grant exists for them, so the test checks that every agent token is refused. Replace the keys before adding a real grant. Rotating the keys means regenerating the file and redeploying.
 
 Browser sign-in and logout need a real Auth0 account and are checked by hand.
