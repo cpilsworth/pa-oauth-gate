@@ -41,7 +41,9 @@ npx cf deploy --secrets-file ~/.config/pa-oauth-gate/secrets.env
 
 ## Search engine indexing
 
-`ROBOTS_TAG` is sent as the `X-Robots-Tag` header on every response, including login redirects and errors. The demo uses `noindex, nofollow`. Without the setting, the Worker sends no such header, even if EDS does. Keep `/robots.txt` allowing crawlers: they must fetch a page to see the header.
+`ROBOTS_TAG` is sent as the `X-Robots-Tag` header on every response except `/robots.txt`, including login redirects and errors. The demo uses `noindex, nofollow`. EDS sends its own `noindex` header only on `*.aem.live` and `*.aem.page`, not for the Worker's hostname.
+
+EDS owns `/robots.txt`. Edit it with the [robots.txt editor](https://tools.aem.live/tools/robots-edit/index.html); the Worker passes it through unchanged and without sign-in. Keep it allowing crawlers: they must fetch a page to see the `noindex` header.
 
 ## Link the browser customer
 

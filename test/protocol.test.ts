@@ -1634,6 +1634,27 @@ test("ROBOTS_TAG marks pages, login redirects and errors without changing them",
     );
   }
 });
+test("robots.txt passes through from EDS without sign-in or ROBOTS_TAG", async () => {
+  const { vars } = await loggingFixture();
+  const txt = "User-Agent: *\nAllow: /\n";
+  const eds = vi.fn(async (_: Request) => new Response(txt));
+  vi.stubGlobal("fetch", eds);
+  const res = await worker.fetch(new Request(origin + "/robots.txt"), {
+    ...vars,
+    ROBOTS_TAG: "noindex, nofollow",
+    POLICY_SOURCE: "worker",
+    ACCESS_POLICY: JSON.stringify({
+      default_tier: "protected",
+      rules: [{ path: "/robots.txt", tier: "public" }],
+    }),
+  });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toBe(txt);
+  expect(res.headers.has("x-robots-tag")).toBe(false);
+  expect(eds.mock.calls[0]![0].headers.get("x-forwarded-host")).toBe(
+    new URL(origin).host,
+  );
+});
 async function commerceFixture(readOnly = false) {
   const f = await retailFixture();
   const env = {
