@@ -34,7 +34,7 @@ export type Binding = Readonly<
   {
     account: UserId;
     operation: OperationId;
-    order: "O42";
+    order: string;
     policy: number;
     details: number;
     expires: number;

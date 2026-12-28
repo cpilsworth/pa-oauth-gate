@@ -353,13 +353,6 @@ var travel = defineService({
 var examples = [retail, banking, travel];
 
 // src/policy.ts
-var operations = new Map(retail.operations.map((op) => [op.id, op]));
-var policy = Object.freeze(
-  Object.fromEntries([
-    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
-    ["unknown", null]
-  ])
-);
 function decide(entry, a, ctx, approved = false) {
   const decision = authorise(entry, a, ctx);
   return decision === "D10" && approved ? "D11" : decision;
@@ -414,6 +407,17 @@ function commitGuard(expected) {
     return now - confirmation.confirmedAt < op.agent.approval.expiresIn ? "commit" : "cancel";
   };
 }
+function reviewApproval(pending, current, now, account, mfaAt) {
+  if (pending.id !== current.id || !Number.isSafeInteger(now)) return "refuse";
+  if (!Number.isSafeInteger(pending.expires) || pending.expires <= now)
+    return "cancel";
+  return commitGuard(pending.expected)(current, pending.actor, now, {
+    account,
+    assurance: "mfa",
+    confirmedAt: mfaAt,
+    binding: pending.expected
+  });
+}
 function memoryService(prepare, snapshot, command) {
   const accepted = /* @__PURE__ */ new Set(), cancelled = /* @__PURE__ */ new Set();
   return {
@@ -454,7 +458,7 @@ var doc = z2.object({
 });
 function fromOpenAPI(input) {
   const d = doc.parse(input);
-  const operations2 = [];
+  const operations = [];
   for (const [path, entry] of Object.entries(d.paths)) {
     for (const [method, value] of Object.entries(entry)) {
       if (method === "parameters") continue;
@@ -486,14 +490,14 @@ function fromOpenAPI(input) {
         ownership: ext.ownership,
         agent: { ...ext.agent, ...scopes ? { scopes } : {} }
       });
-      operations2.push(op);
+      operations.push(op);
     }
   }
   const service = {
     id: d["x-service-id"],
     version: d.info.version,
     scopes: d.components.securitySchemes.oauth.flows.authorizationCode.scopes,
-    operations: operations2
+    operations
   };
   return compile([service]).services[0];
 }
@@ -554,6 +558,7 @@ export {
   prohibited,
   required,
   retail,
+  reviewApproval,
   schema,
   travel
 };

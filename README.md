@@ -45,6 +45,32 @@ Run `npm ci` and `npm run verify` with Node 24. For the protocol journeys alone,
 
 A deterministic TypeScript reference model for direct and agent access to order O42. The offline simulator runs the same engine as the tests. Open **dist/Delegated-Access-TS.html** in a browser. Select **Confirm with MFA** in the first run’s event log, select **Disconnect**, then **Step**. The old token fails, no cancellation commits, and **Read in browser** still succeeds.
 
+## Run the FSM independently
+
+After installing the locked dependencies with Node 24 and `npm ci`, run these commands from the repository root.
+
+```sh
+npm run test:fsm
+npm run build:fsm
+```
+
+The first command exercises the reducer, service contracts, transaction guards and dependency boundaries. The second rebuilds the standalone simulator, model, diagrams and model JavaScript. Both work without Worker bindings, credentials, a running issuer or Commerce. Open [the simulator](dist/Delegated-Access-TS.html) directly in a browser. Use the full build below before committing changes to the protocol or service bundles.
+
+The [reducer](src/fsm/reducer.ts) takes its scenario through `createMachine`. [The default engine](src/engine.ts) supplies the synthetic identities, order and [retail policy](src/retail-policy.ts). The [boundary tests](test/boundaries.test.ts) walk imports including type references, so indirect dependencies on deployment code fail the offline suite.
+
+### Runtime boundaries
+
+| Module | Responsibility |
+| --- | --- |
+| [Poppy verifier](src/protocol/poppy.ts) | Check delegation, session signature, request binding and access token hash. Return evidence without consuming the replay ID. |
+| [OAuth verifier](src/oauth/access.ts) | Validate the issuer's access token and retain recognised scopes. |
+| [Resource gateway](src/protocol/resource.ts) | Select a channel, check the account and grant, then submit evidence for the atomic replay and session pin check in [GateState](src/state.ts). |
+| [Service dispatch](src/services/dispatch.ts) | Resolve trusted facts, apply [shared policy](src/policy.ts) and invoke eligible handlers. |
+| [Commerce adapter](src/commerce/adapter.ts) | Translate verified actors and browser requests into [Commerce commands](src/commerce/port.ts). |
+| [Transaction guards](src/services/transaction.ts) | Review a bound approval against current facts. The service claims the ID in its own storage transaction before dispatch. |
+
+The Worker shares decisions and transaction rules with the model. It does not run the simulator or mint synthetic credentials. The HTTP tests compare delegated cancellation through the initial claim, success, refusal, lost response and retry. A missing response corresponds to T09. The simulator can exercise T10, while live reconciliation requires [operator review](docs/commerce.md).
+
 ## Rebuild and verify
 
 Use Node.js 24 and npm. The lockfile pins the build and test dependencies.
@@ -63,7 +89,7 @@ The browser smoke check uses Python Playwright with its installed Chromium or th
 
 - **src/catalogue.ts** describes the five machines, their 48 rules and 22 scenario requirements. Each rule names its owner (see [Model boundary](#model-boundary)). State and rule unions derive from the literal catalogue. Edit the catalogue and guard implementation together. Regenerate JSON, diagrams and the browser bundle with `npm run build`.
 - **src/domain.ts** distinguishes the company account, PAP pairwise reference, client, session, grant and operation. The authenticated actor is a discriminated union. Branded evidence is a compile-time boundary only.
-- **src/engine.ts** implements the guards, state changes and typed effects. The exported target helper checks literal source/rule pairs. Dynamic dispatch checks row membership at runtime. State changes operate on a fresh draft. No ambient time, I/O or random input enters the reducer.
+- **src/fsm/reducer.ts** implements the guards, state changes and typed effects. The exported target helper checks literal source/rule pairs. Dynamic dispatch checks row membership at runtime. State changes operate on a fresh draft. No ambient time, I/O or random input enters the reducer.
 - **src/events.ts** holds the simulator vocabulary and scripts. **src/fixtures.ts** supplies synthetic proofs and tokens. **ui/** contains a TypeScript view and HTML shell. It imports the TypeScript model and has no second decision engine.
 - **dist/model.json** and **docs/diagrams.md** are generated. The diagrams label edges with catalogue IDs. Consult the matching JSON entry for each condition.
 - **test/types.ts** checks nine rejected programmes with @ts-expect-error. **test/engine.test.ts** checks expected transition subsequences and outcomes, rule witnesses, stale completions, approval binding, scope intersection and generated properties. fast-check prints the seed, shrink path and counterexample on failure. Preserve the seed and pass the failing path to the relevant fc.assert options to reproduce.

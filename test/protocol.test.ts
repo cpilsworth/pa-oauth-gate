@@ -10,7 +10,7 @@ import {
 } from "jose";
 import { signIn } from "../src/protocol/client";
 import { gateway, type Config } from "../src/protocol/resource";
-import { evaluate } from "../src/policy";
+import { evaluate } from "../src/retail-policy";
 import { model } from "../src/catalogue";
 import {
   owner as fixtureOwner,
@@ -464,8 +464,10 @@ import { mintSessionCookie } from "../src/browser/session";
 import { loadConfig } from "../src/browser/config";
 import { channel } from "../src/channel";
 import type { CommerceEnv } from "../src/commerce/config";
-function fixtureState(env: CommerceEnv = {}): Namespace {
-  const db = new DatabaseSync(":memory:");
+function fixtureState(
+  env: CommerceEnv = {},
+  db = new DatabaseSync(":memory:"),
+): Namespace {
   const state = new GateState(
     {
       storage: {
@@ -885,7 +887,7 @@ test("OIDC login, EDS forwarding, shared API session, replay protection and logo
   }
 });
 
-import { advance, initial } from "../src/engine";
+import { advance, initial, replay } from "../src/engine";
 import { actions } from "../src/events";
 test("HTTP traces agree with the executable FSM before confirmation", async () => {
   const { handle, cookie } = await setupUnified();
@@ -1619,19 +1621,29 @@ test("ROBOTS_TAG marks pages, login redirects and errors without changing them",
   const get = (path: string, env: Parameters<typeof worker.fetch>[1]) =>
     worker.fetch(new Request(origin + path, { redirect: "manual" }), env);
   const tagged = { ...vars, ROBOTS_TAG: "noindex, nofollow" };
-  for (const [path, env] of [
-    ["/openapi.json", tagged],
-    ["/members/", tagged],
-    ["/openapi.json", { ...tagged, AGENT_JWKS: "invalid" }],
-  ] as const) {
-    const plain = await get(path, { ...env, ROBOTS_TAG: "" });
-    const res = await get(path, env);
-    expect(plain.headers.has("x-robots-tag")).toBe(false);
-    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
-    expect(res.status).toBe(plain.status);
-    expect(res.headers.getSetCookie()).toHaveLength(
-      plain.headers.getSetCookie().length,
-    );
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === issuer + "/.well-known/openid-configuration")
+      return Response.json(as);
+    throw Error("Unexpected outbound request");
+  });
+  try {
+    for (const [path, env] of [
+      ["/openapi.json", tagged],
+      ["/members/", tagged],
+      ["/openapi.json", { ...tagged, AGENT_JWKS: "invalid" }],
+    ] as const) {
+      const plain = await get(path, { ...env, ROBOTS_TAG: "" });
+      const res = await get(path, env);
+      expect(plain.headers.has("x-robots-tag")).toBe(false);
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      if (path === "/members/") expect(res.status).toBe(302);
+      expect(res.status).toBe(plain.status);
+      expect(res.headers.getSetCookie()).toHaveLength(
+        plain.headers.getSetCookie().length,
+      );
+    }
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 test("robots.txt passes through from EDS without sign-in or ROBOTS_TAG", async () => {
@@ -1670,7 +1682,8 @@ async function commerceFixture(readOnly = false) {
     ]),
     RETAIL_DEMO: "false",
   };
-  Object.assign(f.vars, env, { GATE_STATE: fixtureState(env) });
+  const db = new DatabaseSync(":memory:");
+  Object.assign(f.vars, env, { GATE_STATE: fixtureState(env, db) });
   const counters = {
     exchanges: 0,
     revoked: 0,
@@ -1794,7 +1807,7 @@ async function commerceFixture(readOnly = false) {
     f.web("/api/commerce/session", undefined, cookie);
   const gql = (cookie: string, query: string) =>
     f.web("/api/commerce/graphql", { query }, cookie);
-  return { ...f, signIn, counters, calls, signal, gql, orders };
+  return { ...f, signIn, counters, calls, signal, gql, orders, db };
 }
 test("Commerce: guest basket, lazy OIDC exchange, one token per session and logout", async () => {
   try {
@@ -2011,6 +2024,93 @@ test("Commerce: changing an order permanently invalidates outstanding approval",
       [],
     );
     expect(counters.cancels).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// In Commerce the customer's approval and the conditional claim happen in the
+// same request. Compare durable evidence with the reference transaction, including
+// the interval in which the remote order may have changed but no reply arrived.
+test.each([
+  ["done", "Done", "finished", 200],
+  ["lost", "Reconciling", "uncertain", 503],
+  ["failure", "Failed", "finished", 409],
+] as const)(
+  "Commerce and model agree through %s and retry",
+  async (event, target, stored, status) => {
+    try {
+      const { agent, manage, signIn, signal, db, counters } =
+        await commerceFixture();
+      const cookie = await signIn();
+      await signal(cookie);
+      const proposal = await agent("/api/orders/10045/cancel");
+      expect(proposal.status).toBe(202);
+      const { approval } = await proposal.json();
+      const record = () =>
+        db
+          .prepare("SELECT state FROM commerce_approvals WHERE id=?")
+          .get(approval.id)?.state;
+      const waiting = replay("connect grant expand allow cancel");
+      expect(waiting.T).toBe("Waiting");
+      expect(record()).toBe("pending");
+      const committed = actions("login step mfa approve commit").reduce(
+        advance,
+        waiting,
+      );
+      expect(committed.T).toBe("Committed");
+      const upstream = globalThis.fetch;
+      const claims: unknown[] = [];
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (!String(init?.body).includes("mutation Confirm"))
+          return upstream(url, init);
+        claims.push(record());
+        if (event === "failure")
+          return Response.json({
+            data: { cancelOrder: { errorV2: { code: "NOT_CANCELLABLE" } } },
+          });
+        const reply = await upstream(url, init);
+        if (event === "lost") throw Error("Lost response after cancellation");
+        return reply;
+      });
+      const confirm = () =>
+        manage({ kind: "approve", id: approval.id }, cookie);
+      const first = await confirm();
+      const modelState = advance(committed, event);
+      expect(modelState.T).toBe(target);
+      expect(first.status).toBe(status);
+      expect(record()).toBe(stored);
+      const retry = await confirm();
+      expect(retry.status).toBe(first.status);
+      expect(await retry.json()).toEqual(await first.json());
+      expect(claims).toEqual(["attempting"]);
+      expect(claims.length).toBe(advance(modelState, "commit").commits);
+      expect(counters.cancels).toBe(event === "failure" ? 0 : 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test("Commerce and model both discard an approval revoked before the claim", async () => {
+  try {
+    const { agent, manage, signal, signIn, counters } = await commerceFixture();
+    const cookie = await signIn();
+    await signal(cookie);
+    const { approval } = await (await agent("/api/orders/10045/cancel")).json();
+    const revoked = await manage(
+      { kind: "revoke", id: "G1", version: 1 },
+      cookie,
+    );
+    expect(revoked.status).toBe(200);
+    const result = await manage({ kind: "approve", id: approval.id }, cookie);
+    expect(result.status).toBe(404);
+    const state = replay(
+      "connect grant expand allow cancel login step mfa disconnect approve commit",
+    );
+    expect(state.T).toBe("Cancelled");
+    expect(state.commits).toBe(0);
+    expect(counters.cancels).toBe(state.commits);
   } finally {
     vi.unstubAllGlobals();
   }

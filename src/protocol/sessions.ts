@@ -1,4 +1,4 @@
-import type { Config } from "./resource";
+import type { AcceptSession } from "./evidence";
 // Single-process sandbox. No awaits between the read and update. Replace with
 // an atomic store shared by all isolates before deploying the resource.
 export function memorySessions() {
@@ -9,7 +9,7 @@ export function memorySessions() {
   const proofs = new Map<string, number>();
   const key = (client: string, sid: string, pairwise: string) =>
     JSON.stringify([client, sid, pairwise]);
-  const accept: Config["accept"] = async ({
+  const accept: AcceptSession = async ({
     proof,
     jti,
     until,

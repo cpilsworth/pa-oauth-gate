@@ -8,6 +8,7 @@ import type {
   State,
   GrantId,
 } from "./domain";
+export const order = "O42";
 export const owner = "C1" as UserId,
   other = "C2" as UserId,
   client = "P1" as ClientId,

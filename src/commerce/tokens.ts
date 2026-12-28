@@ -1,4 +1,4 @@
-import type { Storage } from "../state";
+import type { Storage } from "../storage";
 import type { CommerceConfig, Grant } from "./config";
 import { binding, bind, Conflict, type Sql } from "./binding";
 import {
@@ -94,7 +94,7 @@ export class Vault {
   readonly sql: Sql;
   private readonly flights = new Map<string, Promise<string>>();
   constructor(
-    readonly storage: Storage,
+    readonly storage: Pick<Storage, "sql" | "transactionSync">,
     readonly config: CommerceConfig,
   ) {
     this.key = keyFor(config.key);

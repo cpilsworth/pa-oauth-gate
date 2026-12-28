@@ -580,7 +580,7 @@ function publicationResponse(pub, request) {
   });
 }
 
-// src/protocol/resource.ts
+// src/protocol/poppy.ts
 import {
   base64url,
   calculateJwkThumbprint,
@@ -589,6 +589,202 @@ import {
   importJWK,
   jwtVerify
 } from "jose";
+
+// src/claims.ts
+function requireText(x) {
+  if (typeof x !== "string" || !x.trim()) throw Error("Missing value");
+}
+
+// src/protocol/poppy.ts
+function poppyVerifier(c) {
+  const agentKeys = createLocalJWKSet(c.agentKeys);
+  return async function verify(req, raw) {
+    const jwt = req.headers.get("Poppy-Session");
+    requireText(jwt);
+    const h = decodeProtectedHeader(jwt);
+    requireText(h.poppy_dlg);
+    const { payload: d, protectedHeader: dh } = await jwtVerify(
+      h.poppy_dlg,
+      agentKeys,
+      {
+        algorithms: ["ES256", "PS384"],
+        typ: "poppy-delegation+jwt",
+        issuer: c.client,
+        requiredClaims: ["iat", "exp", "jti"]
+      }
+    );
+    requireText(dh.kid);
+    requireText(d.jti);
+    const now = Math.floor(Date.now() / 1e3);
+    const key = d.cnf?.jwk;
+    if (!key || key.kty !== "EC" || key.crv !== "P-256" || "d" in key || d.iat > now || d.exp <= d.iat || d.exp - d.iat > 86400 || h.kid !== await calculateJwkThumbprint(key))
+      throw Error("Invalid delegation");
+    const { payload: p } = await jwtVerify(jwt, await importJWK(key, "ES256"), {
+      algorithms: ["ES256"],
+      typ: "poppy-session+jwt",
+      issuer: c.client,
+      audience: c.issuer,
+      maxTokenAge: 60
+    });
+    requireText(p.sub);
+    requireText(p.sid);
+    requireText(p.jti);
+    if (p.agent_id !== void 0) requireText(p.agent_id);
+    const url = new URL(req.url);
+    const hash = raw ? base64url.encode(
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(raw)
+        )
+      )
+    ) : void 0;
+    if (p.aud !== c.issuer || p.htm !== req.method || p.htu !== url.origin + url.pathname || p.ath !== hash)
+      throw Error("Binding failed");
+    return {
+      proof: { client: c.client, pairwise: p.sub, session: p.sid },
+      jti: p.jti,
+      until: p.iat + 61,
+      ...p.agent_id ? { agent: p.agent_id } : {}
+    };
+  };
+}
+
+// src/oauth/access.ts
+import { createLocalJWKSet as createLocalJWKSet2, jwtVerify as jwtVerify2 } from "jose";
+function accessVerifier(c, scopes) {
+  const issuerKeys = createLocalJWKSet2(c.issuerKeys);
+  return async function access(raw) {
+    const { payload: t } = await jwtVerify2(raw, issuerKeys, {
+      issuer: c.issuer,
+      audience: c.origin,
+      typ: "at+jwt",
+      algorithms: ["RS256", "ES256"],
+      requiredClaims: [
+        "exp",
+        "iat",
+        "sub",
+        "client_id",
+        "grant_id",
+        "grant_version",
+        "scope",
+        "jti"
+      ]
+    });
+    requireText(t.sub);
+    requireText(t.grant_id);
+    requireText(t.scope);
+    requireText(t.client_id);
+    requireText(t.jti);
+    if (t.cnf !== void 0 || t.iat > Date.now() / 1e3 || !Number.isSafeInteger(t.grant_version))
+      throw Error("Unsupported token");
+    return {
+      account: t.sub,
+      client: t.client_id,
+      grant: t.grant_id,
+      version: t.grant_version,
+      expires: t.exp,
+      scopes: t.scope.split(" ").filter((x) => Object.hasOwn(scopes, x))
+    };
+  };
+}
+
+// src/policy.ts
+function decide(entry, a, ctx, approved = false) {
+  const decision = authorise(entry, a, ctx);
+  return decision === "D10" && approved ? "D11" : decision;
+}
+
+// src/services/dispatch.ts
+async function dispatch(c, req, match, actor, scopes, validToken, json, onDecision) {
+  const op = match?.operation;
+  const challenge = op ? required(op).join(" ") : "";
+  if (!match || !op || prohibited(op, actor))
+    return json({ rule: "D02", error: "forbidden" }, 403);
+  const account = actor.kind === "direct" ? actor.account : actor.kind === "agent" && validToken === true ? actor.token?.account : void 0;
+  if (c.commerceOrders && actor.kind === "agent" && account && match.service === "retail") {
+    const preliminary = decide(op, actor, {
+      owner: account,
+      validToken,
+      scopes
+    });
+    if (preliminary === "D08")
+      return json(
+        { rule: "D08", error: "insufficient_scope" },
+        403,
+        'Bearer error="insufficient_scope", scope="' + challenge + '"'
+      );
+  }
+  let details = {};
+  if (account && (op.ownership === "required" || actor.kind === "agent" && op.agent.access === "conditional")) {
+    if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
+    let found;
+    try {
+      found = await c.resolve(
+        match,
+        account,
+        actor.kind === "guest" ? void 0 : actor
+      );
+    } catch {
+      return json({ rule: "D01", error: "unavailable" }, 503);
+    }
+    if (!found) return json({ error: "not_found" }, 404);
+    details = found;
+  }
+  const rule = decide(op, actor, {
+    ...details,
+    validToken,
+    scopes
+  });
+  if (c.retail && match.service === "retail" && actor.kind !== "guest" && (rule === "D11" || rule === "D10")) {
+    const response = await c.retail(req, match, actor);
+    if (response.ok) onDecision(rule);
+    return response;
+  }
+  switch (rule) {
+    case "D01":
+      return json({ rule, error: "unavailable" }, 503);
+    case "D04":
+    case "D11":
+      return json({ rule, decision: "allow" });
+    case "D03":
+      return json(
+        { rule, error: "invalid_token" },
+        401,
+        'Bearer error="invalid_token"'
+      );
+    case "D05":
+      return json({ rule, error: "login_required" }, 401);
+    case "D09":
+      return json({ rule, error: "mfa_required" }, 403);
+    case "D06":
+      return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
+    case "D08":
+      return json(
+        { rule, error: "insufficient_scope" },
+        403,
+        'Bearer error="insufficient_scope", scope="' + challenge + '"'
+      );
+    case "D10":
+      return json({ rule, decision: "approval_required" }, 202);
+    default:
+      return json({ rule, error: "forbidden" }, 403);
+  }
+}
+
+// src/channel.ts
+var agentHeaders = (headers) => [...headers.keys()].some(
+  (k) => /^(authorization$|dpop$|poppy-|signature$|signature-input$|signature-agent$)/i.test(
+    k
+  )
+);
+function channel(req, origin2) {
+  if (agentHeaders(req.headers))
+    return req.headers.has("cookie") ? "reject" : "agent";
+  if (!["GET", "HEAD"].includes(req.method) && req.headers.get("origin") !== origin2)
+    return "csrf";
+  return "browser";
+}
 
 // src/services/examples.ts
 var approval2 = { assurance: "mfa", expiresIn: 300, singleUse: true };
@@ -701,39 +897,6 @@ var travel = defineService({
   ]
 });
 
-// src/policy.ts
-var operations = new Map(retail.operations.map((op) => [op.id, op]));
-var policy = Object.freeze(
-  Object.fromEntries([
-    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
-    ["unknown", null]
-  ])
-);
-function evaluate(a, op, ctx, available = true) {
-  const entry = operations.get(op);
-  if (!entry) return "D02";
-  const context = available ? ctx : { scopes: ctx.scopes, validToken: "unknown" };
-  return decide(entry, a, context, ctx.approved);
-}
-function decide(entry, a, ctx, approved = false) {
-  const decision = authorise(entry, a, ctx);
-  return decision === "D10" && approved ? "D11" : decision;
-}
-
-// src/channel.ts
-var agentHeaders = (headers) => [...headers.keys()].some(
-  (k) => /^(authorization$|dpop$|poppy-|signature$|signature-input$|signature-agent$)/i.test(
-    k
-  )
-);
-function channel(req, origin2) {
-  if (agentHeaders(req.headers))
-    return req.headers.has("cookie") ? "reject" : "agent";
-  if (!["GET", "HEAD"].includes(req.method) && req.headers.get("origin") !== origin2)
-    return "csrf";
-  return "browser";
-}
-
 // src/protocol/resource.ts
 var respond = (data, status = 200, challenge) => Response.json(data, {
   status,
@@ -742,9 +905,6 @@ var respond = (data, status = 200, challenge) => Response.json(data, {
     ...challenge ? { "www-authenticate": challenge } : {}
   }
 });
-function requireText(x) {
-  if (typeof x !== "string" || !x.trim()) throw Error("Missing value");
-}
 function gateway(c) {
   if (new URL(c.origin).origin !== c.origin || !c.origin.startsWith("https://") || new URL(c.client).protocol !== "https:" || new URL(c.issuer).protocol !== "https:")
     throw Error("Invalid origins");
@@ -754,90 +914,8 @@ function gateway(c) {
   const registry = pub?.registry ?? c.registry ?? compile([retail]);
   const { scopes } = registry;
   const docs = registry.documents(c.origin, c.issuer, c.name);
-  const agentKeys = createLocalJWKSet(c.agentKeys), issuerKeys = createLocalJWKSet(c.issuerKeys);
-  async function verify(req, raw) {
-    const jwt = req.headers.get("Poppy-Session");
-    requireText(jwt);
-    const h = decodeProtectedHeader(jwt);
-    requireText(h.poppy_dlg);
-    const { payload: d, protectedHeader: dh } = await jwtVerify(
-      h.poppy_dlg,
-      agentKeys,
-      {
-        algorithms: ["ES256", "PS384"],
-        typ: "poppy-delegation+jwt",
-        issuer: c.client,
-        requiredClaims: ["iat", "exp", "jti"]
-      }
-    );
-    requireText(dh.kid);
-    requireText(d.jti);
-    const now = Math.floor(Date.now() / 1e3);
-    const key = d.cnf?.jwk;
-    if (!key || key.kty !== "EC" || key.crv !== "P-256" || "d" in key || d.iat > now || d.exp <= d.iat || d.exp - d.iat > 86400 || h.kid !== await calculateJwkThumbprint(key))
-      throw Error("Invalid delegation");
-    const { payload: p } = await jwtVerify(jwt, await importJWK(key, "ES256"), {
-      algorithms: ["ES256"],
-      typ: "poppy-session+jwt",
-      issuer: c.client,
-      audience: c.issuer,
-      maxTokenAge: 60
-    });
-    requireText(p.sub);
-    requireText(p.sid);
-    requireText(p.jti);
-    if (p.agent_id !== void 0) requireText(p.agent_id);
-    const url = new URL(req.url);
-    const hash = raw ? base64url.encode(
-      new Uint8Array(
-        await crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(raw)
-        )
-      )
-    ) : void 0;
-    if (p.aud !== c.issuer || p.htm !== req.method || p.htu !== url.origin + url.pathname || p.ath !== hash)
-      throw Error("Binding failed");
-    return {
-      proof: { client: c.client, pairwise: p.sub, session: p.sid },
-      jti: p.jti,
-      until: p.iat + 61,
-      ...p.agent_id ? { agent: p.agent_id } : {}
-    };
-  }
-  async function access(raw) {
-    const { payload: t } = await jwtVerify(raw, issuerKeys, {
-      issuer: c.issuer,
-      audience: c.origin,
-      typ: "at+jwt",
-      algorithms: ["RS256", "ES256"],
-      requiredClaims: [
-        "exp",
-        "iat",
-        "sub",
-        "client_id",
-        "grant_id",
-        "grant_version",
-        "scope",
-        "jti"
-      ]
-    });
-    requireText(t.sub);
-    requireText(t.grant_id);
-    requireText(t.scope);
-    requireText(t.client_id);
-    requireText(t.jti);
-    if (t.cnf !== void 0 || t.iat > Date.now() / 1e3 || !Number.isSafeInteger(t.grant_version))
-      throw Error("Unsupported token");
-    return {
-      account: t.sub,
-      client: t.client_id,
-      grant: t.grant_id,
-      version: t.grant_version,
-      expires: t.exp,
-      scopes: t.scope.split(" ").filter((x) => Object.hasOwn(scopes, x))
-    };
-  }
+  const verify = poppyVerifier(c);
+  const access = accessVerifier(c, scopes);
   return async function handle(req, trace) {
     function json(...args) {
       trace?.result(args[0]);
@@ -872,7 +950,17 @@ function gateway(c) {
     const management = c.retail && req.method === "POST" && url.pathname === "/api/account/security";
     const match = registry.match(management ? "GET" : req.method, url.pathname);
     trace?.matched(match);
-    const op = match?.operation, challenge = op ? required(op).join(" ") : "";
+    const op = match?.operation;
+    const resolveDecision = (actor2, scopes2, validToken) => dispatch(
+      c,
+      req,
+      match,
+      actor2,
+      scopes2,
+      validToken,
+      json,
+      (rule) => trace?.result({ rule })
+    );
     const mode = channel(req, c.origin);
     if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
     if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
@@ -946,79 +1034,6 @@ function gateway(c) {
       Array.isArray(allowed) ? allowed : [],
       allowed === "unknown" ? "unknown" : allowed !== null
     );
-    async function resolveDecision(actor2, scopes2, validToken) {
-      if (!match || !op || prohibited(op, actor2))
-        return json({ rule: "D02", error: "forbidden" }, 403);
-      const account = actor2.kind === "direct" ? actor2.account : actor2.kind === "agent" && validToken === true ? actor2.token?.account : void 0;
-      if (c.commerceOrders && actor2.kind === "agent" && account && match.service === "retail") {
-        const preliminary = decide(op, actor2, {
-          owner: account,
-          validToken,
-          scopes: scopes2
-        });
-        if (preliminary === "D08")
-          return json(
-            { rule: "D08", error: "insufficient_scope" },
-            403,
-            'Bearer error="insufficient_scope", scope="' + challenge + '"'
-          );
-      }
-      let details = {};
-      if (account && (op.ownership === "required" || actor2.kind === "agent" && op.agent.access === "conditional")) {
-        if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
-        let found;
-        try {
-          found = await c.resolve(
-            match,
-            account,
-            actor2.kind === "guest" ? void 0 : actor2
-          );
-        } catch {
-          return json({ rule: "D01", error: "unavailable" }, 503);
-        }
-        if (!found) return json({ error: "not_found" }, 404);
-        details = found;
-      }
-      const rule = decide(op, actor2, {
-        ...details,
-        validToken,
-        scopes: scopes2
-      });
-      if (c.retail && match.service === "retail" && actor2.kind !== "guest" && (rule === "D11" || rule === "D10")) {
-        const response = await c.retail(req, match, actor2);
-        if (response.ok) trace?.result({ rule });
-        return response;
-      }
-      switch (rule) {
-        case "D01":
-          return json({ rule, error: "unavailable" }, 503);
-        case "D04":
-        case "D11":
-          return json({ rule, decision: "allow" });
-        case "D03":
-          return json(
-            { rule, error: "invalid_token" },
-            401,
-            'Bearer error="invalid_token"'
-          );
-        case "D05":
-          return json({ rule, error: "login_required" }, 401);
-        case "D09":
-          return json({ rule, error: "mfa_required" }, 403);
-        case "D06":
-          return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
-        case "D08":
-          return json(
-            { rule, error: "insufficient_scope" },
-            403,
-            'Bearer error="insufficient_scope", scope="' + challenge + '"'
-          );
-        case "D10":
-          return json({ rule, decision: "approval_required" }, 202);
-        default:
-          return json({ rule, error: "forbidden" }, 403);
-      }
-    }
   };
 }
 
@@ -1056,6 +1071,21 @@ function memorySessions() {
       if (session) session.ended = true;
     }
   };
+}
+
+// src/retail-policy.ts
+var operations = new Map(retail.operations.map((op) => [op.id, op]));
+var policy = Object.freeze(
+  Object.fromEntries([
+    ...retail.operations.map((op) => [op.id, required(op)[0] ?? null]),
+    ["unknown", null]
+  ])
+);
+function evaluate(a, op, ctx, available = true) {
+  const entry = operations.get(op);
+  if (!entry) return "D02";
+  const context = available ? ctx : { scopes: ctx.scopes, validToken: "unknown" };
+  return decide(entry, a, context, ctx.approved);
 }
 export {
   discover,

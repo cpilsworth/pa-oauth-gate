@@ -1,4 +1,4 @@
-import type { Storage } from "../state";
+import type { Storage } from "../storage";
 export type Sql = Storage["sql"];
 export class Conflict extends Error {}
 export function binding(sql: Sql, account: string) {

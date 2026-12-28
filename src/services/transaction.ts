@@ -101,6 +101,33 @@ export function commitGuard(expected: string): Guard {
   };
 }
 
+// The host supplies the current snapshot while holding its transaction lock.
+// A commit verdict still requires the store to conditionally claim this ID.
+export interface Approval {
+  id: string;
+  expected: string;
+  actor: Principal;
+  expires: number;
+}
+
+export function reviewApproval(
+  pending: Approval,
+  current: Prepared,
+  now: number,
+  account: UserId,
+  mfaAt: number,
+): Verdict {
+  if (pending.id !== current.id || !Number.isSafeInteger(now)) return "refuse";
+  if (!Number.isSafeInteger(pending.expires) || pending.expires <= now)
+    return "cancel";
+  return commitGuard(pending.expected)(current, pending.actor, now, {
+    account,
+    assurance: "mfa",
+    confirmedAt: mfaAt,
+    binding: pending.expected,
+  });
+}
+
 // Single-process example. The application supplies trusted state and a synchronous
 // command constructor. A durable implementation needs a conditional write/outbox.
 export function memoryService<Input, Command>(

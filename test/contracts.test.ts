@@ -10,6 +10,7 @@ import {
   authorise,
   required,
   commitGuard,
+  reviewApproval,
   binding,
   type Prepared,
   type Confirmation,
@@ -162,6 +163,13 @@ test("conditional commit rechecks binding, versions, authority and exact expiry"
     assurance: "mfa" as const,
     confirmedAt: 1000,
   };
+  const pending = { id: p.id, actor: a, expected, expires: 1250 };
+  expect(reviewApproval(pending, p, 1249, owner, 1000)).toBe("commit");
+  expect(reviewApproval(pending, p, 1250, owner, 1000)).toBe("cancel");
+  expect(reviewApproval(pending, p, 1249, other, 1000)).toBe("refuse");
+  expect(
+    reviewApproval(pending, { ...p, id: "another" }, 1249, owner, 1000),
+  ).toBe("refuse");
   expect(guard(p, a, 1299, confirmation)).toBe("commit");
   expect(guard(p, a, 1300, confirmation)).toBe("cancel");
   expect(guard(p, a, 1200)).toBe("refuse");

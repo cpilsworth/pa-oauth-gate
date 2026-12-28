@@ -5,35 +5,16 @@ import {
   endpoint,
   type Publication,
 } from "../publishing/profile";
-import {
-  base64url,
-  calculateJwkThumbprint,
-  createLocalJWKSet,
-  decodeProtectedHeader,
-  importJWK,
-  jwtVerify,
-  type JWK,
-  type JSONWebKeySet,
-} from "jose";
-import type { Actor, Token, Proof, UserId, Scope } from "../domain";
-import {
-  compile,
-  prohibited,
-  required,
-  type Match,
-  type Registry,
-  type Facts,
-} from "../services/registry";
-import { decide } from "../policy";
+import type { JSONWebKeySet } from "jose";
+import { poppyVerifier } from "./poppy";
+import { accessVerifier } from "../oauth/access";
+import type { AcceptSession } from "./evidence";
+import type { Actor, Token, Scope } from "../domain";
+import { compile, type Registry } from "../services/registry";
+import { dispatch, type ServiceAccess } from "../services/dispatch";
 import { channel } from "../channel";
 import { retail } from "../services/examples";
-export interface Config {
-  commerceOrders?: boolean;
-  retail?: (
-    req: Request,
-    match: Match,
-    actor: Exclude<Actor, { kind: "guest" }>,
-  ) => Promise<Response>;
+export interface Config extends ServiceAccess {
   origin: string;
   issuer: string;
   name: string;
@@ -44,21 +25,10 @@ export interface Config {
     req: Request,
   ) => Promise<Extract<Actor, { kind: "direct" }> | "unlinked" | null>;
   publication?: Publication;
-  resolve?: (
-    match: Match,
-    account: UserId,
-    actor?: Exclude<Actor, { kind: "guest" }>,
-  ) => Promise<{ owner?: UserId; facts?: Facts } | null>;
   agentKeys: JSONWebKeySet;
   issuerKeys: JSONWebKeySet;
   // Atomic session continuity and replay check. Called only with verified evidence.
-  accept: (input: {
-    proof: Proof;
-    jti: string;
-    until: number;
-    account?: UserId;
-    agent?: string;
-  }) => Promise<"ok" | "invalid_session" | "session_ended">;
+  accept: AcceptSession;
   active: (token: Token) => Promise<readonly Scope[] | null>;
 }
 const respond = (data: unknown, status = 200, challenge?: string) =>
@@ -69,9 +39,6 @@ const respond = (data: unknown, status = 200, challenge?: string) =>
       ...(challenge ? { "www-authenticate": challenge } : {}),
     },
   });
-function requireText(x: unknown): asserts x is string {
-  if (typeof x !== "string" || !x.trim()) throw Error("Missing value");
-}
 export function gateway(c: Config) {
   if (
     new URL(c.origin).origin !== c.origin ||
@@ -92,111 +59,8 @@ export function gateway(c: Config) {
   const registry = pub?.registry ?? c.registry ?? compile([retail]);
   const { scopes } = registry;
   const docs = registry.documents(c.origin, c.issuer, c.name);
-  const agentKeys = createLocalJWKSet(c.agentKeys),
-    issuerKeys = createLocalJWKSet(c.issuerKeys);
-  async function verify(req: Request, raw: string | null) {
-    const jwt = req.headers.get("Poppy-Session");
-    requireText(jwt);
-    const h = decodeProtectedHeader(jwt);
-    requireText(h.poppy_dlg);
-    const { payload: d, protectedHeader: dh } = await jwtVerify(
-      h.poppy_dlg,
-      agentKeys,
-      {
-        algorithms: ["ES256", "PS384"],
-        typ: "poppy-delegation+jwt",
-        issuer: c.client,
-        requiredClaims: ["iat", "exp", "jti"],
-      },
-    );
-    requireText(dh.kid);
-    requireText(d.jti);
-    const now = Math.floor(Date.now() / 1000);
-    const key = (d.cnf as { jwk?: JWK } | undefined)?.jwk;
-    if (
-      !key ||
-      key.kty !== "EC" ||
-      key.crv !== "P-256" ||
-      "d" in key ||
-      d.iat! > now ||
-      d.exp! <= d.iat! ||
-      d.exp! - d.iat! > 86400 ||
-      h.kid !== (await calculateJwkThumbprint(key))
-    )
-      throw Error("Invalid delegation");
-    const { payload: p } = await jwtVerify(jwt, await importJWK(key, "ES256"), {
-      algorithms: ["ES256"],
-      typ: "poppy-session+jwt",
-      issuer: c.client,
-      audience: c.issuer,
-      maxTokenAge: 60,
-    });
-    requireText(p.sub);
-    requireText(p.sid);
-    requireText(p.jti);
-    if (p.agent_id !== undefined) requireText(p.agent_id);
-    const url = new URL(req.url);
-    const hash = raw
-      ? base64url.encode(
-          new Uint8Array(
-            await crypto.subtle.digest(
-              "SHA-256",
-              new TextEncoder().encode(raw),
-            ),
-          ),
-        )
-      : undefined;
-    if (
-      p.aud !== c.issuer ||
-      p.htm !== req.method ||
-      p.htu !== url.origin + url.pathname ||
-      p.ath !== hash
-    )
-      throw Error("Binding failed");
-    return {
-      proof: { client: c.client, pairwise: p.sub, session: p.sid } as Proof,
-      jti: p.jti,
-      until: p.iat! + 61,
-      ...(p.agent_id ? { agent: p.agent_id } : {}),
-    };
-  }
-  async function access(raw: string) {
-    const { payload: t } = await jwtVerify(raw, issuerKeys, {
-      issuer: c.issuer,
-      audience: c.origin,
-      typ: "at+jwt",
-      algorithms: ["RS256", "ES256"],
-      requiredClaims: [
-        "exp",
-        "iat",
-        "sub",
-        "client_id",
-        "grant_id",
-        "grant_version",
-        "scope",
-        "jti",
-      ],
-    });
-    requireText(t.sub);
-    requireText(t.grant_id);
-    requireText(t.scope);
-    requireText(t.client_id);
-    requireText(t.jti);
-    if (
-      t.cnf !== undefined ||
-      t.iat! > Date.now() / 1000 ||
-      !Number.isSafeInteger(t.grant_version)
-    )
-      throw Error("Unsupported token");
-    return {
-      account: t.sub,
-      client: t.client_id,
-      grant: t.grant_id,
-      version: t.grant_version,
-      expires: t.exp,
-      scopes: t.scope.split(" ").filter((x) => Object.hasOwn(scopes, x)),
-    } as unknown as Token;
-  }
+  const verify = poppyVerifier(c);
+  const access = accessVerifier(c, scopes);
   return async function handle(req: Request, trace?: Negotiation) {
     function json(...args: Parameters<typeof respond>) {
       trace?.result(args[0]);
@@ -238,8 +102,15 @@ export function gateway(c: Config) {
       url.pathname === "/api/account/security";
     const match = registry.match(management ? "GET" : req.method, url.pathname);
     trace?.matched(match);
-    const op = match?.operation,
-      challenge = op ? required(op).join(" ") : "";
+    const op = match?.operation;
+    const resolveDecision = (
+      actor: Actor,
+      scopes: readonly string[],
+      validToken: boolean | "unknown",
+    ) =>
+      dispatch(c, req, match, actor, scopes, validToken, json, (rule) =>
+        trace?.result({ rule }),
+      );
     const mode = channel(req, c.origin);
     if (mode === "reject") return json({ error: "mixed_credentials" }, 400);
     if (mode === "csrf") return json({ error: "invalid_origin" }, 403);
@@ -316,101 +187,5 @@ export function gateway(c: Config) {
       Array.isArray(allowed) ? allowed : [],
       allowed === "unknown" ? "unknown" : allowed !== null,
     );
-    async function resolveDecision(
-      actor: Actor,
-      scopes: readonly string[],
-      validToken: boolean | "unknown",
-    ) {
-      if (!match || !op || prohibited(op, actor))
-        return json({ rule: "D02", error: "forbidden" }, 403);
-      const account =
-        actor.kind === "direct"
-          ? actor.account
-          : actor.kind === "agent" && validToken === true
-            ? actor.token?.account
-            : undefined;
-      if (
-        c.commerceOrders &&
-        actor.kind === "agent" &&
-        account &&
-        match.service === "retail"
-      ) {
-        const preliminary = decide(op, actor, {
-          owner: account,
-          validToken,
-          scopes,
-        });
-        if (preliminary === "D08")
-          return json(
-            { rule: "D08", error: "insufficient_scope" },
-            403,
-            'Bearer error="insufficient_scope", scope="' + challenge + '"',
-          );
-      }
-      let details: { owner?: UserId; facts?: Facts } = {};
-      if (
-        account &&
-        (op.ownership === "required" ||
-          (actor.kind === "agent" && op.agent.access === "conditional"))
-      ) {
-        if (!c.resolve) return json({ rule: "D01", error: "unavailable" }, 503);
-        let found: Awaited<ReturnType<typeof c.resolve>>;
-        try {
-          found = await c.resolve(
-            match,
-            account,
-            actor.kind === "guest" ? undefined : actor,
-          );
-        } catch {
-          return json({ rule: "D01", error: "unavailable" }, 503);
-        }
-        if (!found) return json({ error: "not_found" }, 404);
-        details = found;
-      }
-      const rule = decide(op, actor, {
-        ...details,
-        validToken,
-        scopes,
-      });
-      if (
-        c.retail &&
-        match.service === "retail" &&
-        actor.kind !== "guest" &&
-        (rule === "D11" || rule === "D10")
-      ) {
-        const response = await c.retail(req, match, actor);
-        if (response.ok) trace?.result({ rule });
-        return response;
-      }
-      switch (rule) {
-        case "D01":
-          return json({ rule, error: "unavailable" }, 503);
-        case "D04":
-        case "D11":
-          return json({ rule, decision: "allow" });
-        case "D03":
-          return json(
-            { rule, error: "invalid_token" },
-            401,
-            'Bearer error="invalid_token"',
-          );
-        case "D05":
-          return json({ rule, error: "login_required" }, 401);
-        case "D09":
-          return json({ rule, error: "mfa_required" }, 403);
-        case "D06":
-          return json({ rule }, 401, 'Bearer scope="' + challenge + '"');
-        case "D08":
-          return json(
-            { rule, error: "insufficient_scope" },
-            403,
-            'Bearer error="insufficient_scope", scope="' + challenge + '"',
-          );
-        case "D10":
-          return json({ rule, decision: "approval_required" }, 202);
-        default:
-          return json({ rule, error: "forbidden" }, 403);
-      }
-    }
   };
 }
