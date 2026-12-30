@@ -8,7 +8,7 @@
 
 The gate accepts one origin, `SITE_ORIGIN`. Page visits to the former address, `PREVIOUS_ORIGIN` (`https://pa-oauth-gate.cpilsworth.workers.dev`), redirect to the same page there. Its APIs, sign-in routes, protocol metadata and form submissions return 421.
 
-Before changing `SITE_ORIGIN`, attach the new domain and add its callback and logout URLs in Auth0. Sessions, pending approvals, customer bindings and agent revocations belong to an origin and do not carry over, so customers must sign in again. Do not reuse agent grants that were revoked on the former origin.
+Before changing `SITE_ORIGIN`, attach the new domain and add its callback and logout URLs in Auth0. At the switch, update the EDS site configuration too: set the production host (`cdn.prod.host`) with [CDN setup](https://tools.aem.live/tools/cdn-setup/index.html), and update the sitemap address in `robots.txt` and `commerce-core-endpoint` in the public configuration. Sessions, pending approvals, customer bindings and agent revocations belong to an origin and do not carry over, so customers must sign in again. Do not reuse agent grants that were revoked on the former origin.
 
 ## Adobe Commerce
 
