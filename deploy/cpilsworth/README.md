@@ -1,6 +1,14 @@
 # Live demo deployment
 
-`https://pa-oauth-gate.cpilsworth.workers.dev`. Pages come from `main--poppy--cpilsworth.aem.live`, and browser sign-in uses the `dev-37naouno` Auth0 tenant, as in oidc-worker-gate.
+`https://poppy.diffa.co.uk`. Pages come from `main--poppy--cpilsworth.aem.live`, and browser sign-in uses the `dev-37naouno` Auth0 tenant, as in oidc-worker-gate.
+
+### Public address
+
+`poppy.diffa.co.uk` is a custom domain attached to the Worker in the Cloudflare dashboard. It is deliberately not declared in [cloudflare.config.ts](cloudflare.config.ts): `cf deploy` would then update the domain on every deployment, and the GitHub token would need Workers Routes Write permission on the `diffa.co.uk` zone.
+
+The gate accepts one origin, `SITE_ORIGIN`. Page visits to the former address, `PREVIOUS_ORIGIN` (`https://pa-oauth-gate.cpilsworth.workers.dev`), redirect to the same page there. Its APIs, sign-in routes, protocol metadata and form submissions return 421.
+
+Before changing `SITE_ORIGIN`, attach the new domain and add its callback and logout URLs in Auth0. Sessions, pending approvals, customer bindings and agent revocations belong to an origin and do not carry over, so customers must sign in again. Do not reuse agent grants that were revoked on the former origin.
 
 ## Adobe Commerce
 
@@ -27,7 +35,7 @@ If Cloudflare reports a configuration conflict, the credentials check has alread
 
 ## Manual setup and deployment
 
-1. In the Auth0 application, allow `https://pa-oauth-gate.cpilsworth.workers.dev/.auth/callback` as a callback URL and `https://pa-oauth-gate.cpilsworth.workers.dev/` as a logout URL.
+1. In the Auth0 application, allow `https://poppy.diffa.co.uk/.auth/callback` as a callback URL and `https://poppy.diffa.co.uk/` as a logout URL.
 2. Keep a secrets file outside the repository, for example `~/.config/pa-oauth-gate/secrets.env`, with `OIDC_CLIENT_SECRET` (the Auth0 app's secret) and `SESSION_HMAC_KEY` (32+ random bytes). Never commit it.
 3. Run `npm run build` in the repository root, then deploy from this directory:
 
@@ -53,7 +61,7 @@ Set `ACCOUNT_LINKS` as a Worker secret, following the [directory example](../../
 
 ### Check which account is active
 
-Open [Current sign-in](https://pa-oauth-gate.cpilsworth.workers.dev/.auth/session) in the browser that made the order request. The Worker checks its own session and shows only the sign-in time and a masked subject suffix. Use **Switch account** to revoke the current Worker session before requesting a new Auth0 login. Changing an identity in another application does not replace this session.
+Open [Current sign-in](https://poppy.diffa.co.uk/.auth/session) in the browser that made the order request. The Worker checks its own session and shows only the sign-in time and a masked subject suffix. Use **Switch account** to revoke the current Worker session before requesting a new Auth0 login. Changing an identity in another application does not replace this session.
 
 Configure only one browser subject per customer for the same issuer and client. If multiple distinct browser subjects map to one account, the Worker denies all of those browser links. Agent links use a separate channel. Check the private directory against the full verified subject when setting up the owner. Never use a displayed suffix for authorisation.
 

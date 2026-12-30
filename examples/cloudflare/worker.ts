@@ -36,6 +36,8 @@ interface Env extends BrowserEnv {
   // Deployment overrides for the reviewed profile's public origin and issuer.
   SITE_ORIGIN?: string;
   OIDC_ISSUER?: string;
+  // Former public origin. Its page visits redirect to SITE_ORIGIN.
+  PREVIOUS_ORIGIN?: string;
   AGENT_CLIENT: string;
   AGENT_JWKS: string;
   ISSUER_JWKS: string;
@@ -152,33 +154,57 @@ async function authorities(env: Env): Promise<Authorities> {
     },
   };
 }
+// Sign-in callbacks, APIs and protocol metadata are bound to one origin, so they
+// never redirect. The redirect is temporary so that a rollback works.
+function movedPage(request: Request, env: Env): Response | null {
+  const url = new URL(request.url);
+  if (
+    !env.SITE_ORIGIN ||
+    env.SITE_ORIGIN === env.PREVIOUS_ORIGIN ||
+    url.origin !== env.PREVIOUS_ORIGIN ||
+    !["GET", "HEAD"].includes(request.method) ||
+    /^\/(?:(?:api|poppy|\.auth|\.well-known)(?:\/|$)|openapi\.json$)/.test(
+      url.pathname,
+    )
+  )
+    return null;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: env.SITE_ORIGIN + url.pathname + url.search,
+      "cache-control": "no-store",
+    },
+  });
+}
 let current: Publication | undefined;
 export default {
   async fetch(request: Request, env: Env) {
-    const response = await observeAgent(request, env, async (trace) => {
-      try {
-        current ??= await publish(
-          {
-            ...snapshot.profile,
-            ...(env.SITE_ORIGIN ? { site: env.SITE_ORIGIN } : {}),
-            ...(env.OIDC_ISSUER ? { issuer: env.OIDC_ISSUER } : {}),
-          },
-          snapshot.sheet,
-          compile(examples),
-        );
-        trace?.published(current, request);
-        return await unified(
-          current,
-          env,
-          await authorities(env),
-        )(request, trace);
-      } catch {
-        return Response.json(
-          { error: "unavailable" },
-          { status: 503, headers: { "cache-control": "no-store" } },
-        );
-      }
-    });
+    const response =
+      movedPage(request, env) ??
+      (await observeAgent(request, env, async (trace) => {
+        try {
+          current ??= await publish(
+            {
+              ...snapshot.profile,
+              ...(env.SITE_ORIGIN ? { site: env.SITE_ORIGIN } : {}),
+              ...(env.OIDC_ISSUER ? { issuer: env.OIDC_ISSUER } : {}),
+            },
+            snapshot.sheet,
+            compile(examples),
+          );
+          trace?.published(current, request);
+          return await unified(
+            current,
+            env,
+            await authorities(env),
+          )(request, trace);
+        } catch {
+          return Response.json(
+            { error: "unavailable" },
+            { status: 503, headers: { "cache-control": "no-store" } },
+          );
+        }
+      }));
     // EDS owns /robots.txt, so it passes through unchanged.
     if (!env.ROBOTS_TAG || new URL(request.url).pathname === "/robots.txt")
       return response;
