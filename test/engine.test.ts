@@ -1,3 +1,6 @@
+import { createMachine } from "../src/fsm/reducer";
+import * as fixtures from "../src/fixtures";
+import { evaluate } from "../src/retail-policy";
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { model } from "../src/catalogue";
@@ -245,4 +248,12 @@ test("revocation remains final through retries, refreshes and later browser even
     }),
     config,
   );
+});
+
+test("independent scenarios cannot confirm each other's order", () => {
+  const alternate = createMachine({ ...fixtures, evaluate, order: "O99" });
+  const pending = alternate.replay(ready);
+  expect(pending.binding?.order).toBe("O99");
+  expect(advance(pending, "commit").commits).toBe(0);
+  expect(alternate.advance(pending, "commit").commits).toBe(1);
 });

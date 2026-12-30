@@ -1,26 +1,15 @@
+import type { Storage } from "./storage";
 import { commerceConfig, type CommerceEnv } from "./commerce/config";
 import {
   Vault,
   commerceSchema,
   cleanCommerce,
   unavailable,
-  type Principal,
 } from "./commerce/tokens";
-import { proxy, type ProxyCommand, type Reply } from "./commerce/proxy";
-import { handleOrders, type OrderCommand, active } from "./commerce/orders";
-import type { Identity } from "./commerce/exchange";
+import { proxy, type Reply } from "./commerce/proxy";
+import { handleOrders, active } from "./commerce/orders";
 import { Conflict } from "./commerce/binding";
-type CommerceCommand =
-  | ProxyCommand
-  | OrderCommand
-  | { kind: "remember"; p: Principal; identity: Identity }
-  | {
-      kind: "active";
-      account: string;
-      client: string;
-      id: string;
-      version: number;
-    };
+import type { CommerceCommand } from "./commerce/port";
 import {
   retailSchema,
   retailTransaction,
@@ -28,28 +17,18 @@ import {
   type RetailRequest,
   type DemoGrant,
 } from "./services/retail-demo";
-import type { Config } from "./protocol/resource";
+import type { AcceptSession } from "./protocol/evidence";
 // Idle pins become tombstones, then expire without extending on rejected requests.
 export const idleSeconds = 24 * 60 * 60,
   retentionSeconds = 24 * 60 * 60;
 const sweepMs = 60 * 60 * 1000;
-type Evidence = Parameters<Config["accept"]>[0];
+type Evidence = Parameters<AcceptSession>[0];
 type Command =
   | { kind: "retail"; input: RetailRequest }
   | { kind: "disconnected"; grant: DemoGrant }
   | { kind: "agent"; input: Evidence }
   | { kind: "consume" | "logout" | "revoked"; id: string; until: number };
-export interface Storage {
-  sql: {
-    exec(
-      query: string,
-      ...args: (string | number | Uint8Array | null)[]
-    ): Iterable<Record<string, unknown>>;
-  };
-  getAlarm?(): Promise<number | null>;
-  setAlarm?(time: number): Promise<void>;
-  transactionSync<T>(fn: () => T): T;
-}
+export type { Storage } from "./storage";
 export interface Namespace {
   idFromName(name: string): unknown;
   get(id: unknown): {
@@ -240,7 +219,7 @@ export function stateClient(ns: Namespace, partition: string) {
     if (!result.ok) throw Error("State unavailable");
     return (await result.json()) as unknown;
   };
-  const accept: Config["accept"] = async (input) => {
+  const accept: AcceptSession = async (input) => {
     const result = await run({ kind: "agent", input });
     if (
       result === "ok" ||

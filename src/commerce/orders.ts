@@ -1,12 +1,18 @@
+import { deliveryRule, type Delivery } from "../fsm/delivery";
 import { z } from "zod";
 import type { Actor, UserId } from "../domain";
 import type { Match } from "../services/registry";
-import { binding, commitGuard, type Prepared } from "../services/transaction";
+import {
+  binding,
+  reviewApproval,
+  type Approval,
+  type Prepared,
+} from "../services/transaction";
 import { decide } from "../policy";
 import { now, Vault, grantKey, type Principal, unavailable } from "./tokens";
 import type { Grant } from "./config";
 import { fail, type Reply } from "./proxy";
-import type { Action } from "../services/retail-demo";
+import type { Action } from "../services/orders-api";
 export type Caller = Exclude<Actor, { kind: "guest" }>;
 export interface OrderCommand {
   kind: "orders";
@@ -128,12 +134,8 @@ function principal(v: Vault, cmd: OrderCommand): Principal | undefined {
     grant: g,
   };
 }
-interface Pending {
-  id: string;
-  actor: Caller;
+interface Pending extends Approval {
   reason: string;
-  expected: string;
-  expires: number;
   ref: string;
   match: Match;
   order: Row["order"];
@@ -308,17 +310,14 @@ export async function handleOrders(
   }
   // Consume and record the intent together. No network I/O in SQLite.
   const claimed = v.storage.transactionSync(() => {
-    if (!fresh(cmd) || !v.valid(p) || a.expires <= now()) return false;
-    const check = commitGuard(a.expected)(
+    const at = now();
+    if (!fresh(cmd, at) || !v.valid(p)) return false;
+    const check = reviewApproval(
+      a,
       prepare(v, cmd, p, a, row),
-      a.actor,
-      now(),
-      {
-        account: p.account as UserId,
-        assurance: "mfa",
-        confirmedAt: cmd.mfaAt!,
-        binding: a.expected,
-      },
+      at,
+      p.account as UserId,
+      cmd.mfaAt!,
     );
     // A changed order or grant permanently invalidates this intent, even if
     // the same details are restored before the five-minute deadline.
@@ -333,6 +332,9 @@ export async function handleOrders(
     ].length;
   });
   if (!claimed) return invalid();
+  // The command has already been claimed. Only an authoritative response
+  // resolves it. A transport failure leaves the outcome unknown (T09).
+  let delivery: Delivery = "lost";
   let response: Reply = unavailable();
   try {
     const r = await v.send(
@@ -344,26 +346,38 @@ export async function handleOrders(
       order?: { status?: string };
       errorV2?: unknown;
     };
-    response =
+    if (
       r.status === 200 &&
       !r.body.errors?.length &&
       !output?.errorV2 &&
       output?.order?.status
-        ? ok({
-            order: { ...row.order, status: output.order.status },
-            receipt: a.id,
-          })
-        : fail(409, "cancellation_failed");
+    ) {
+      delivery = "done";
+      response = ok({
+        order: { ...row.order, status: output.order.status },
+        receipt: a.id,
+      });
+    } else {
+      if (
+        r.status === 200 &&
+        !r.body.errors?.length &&
+        output?.errorV2 &&
+        !output.order
+      )
+        delivery = "failure";
+      response = fail(409, "cancellation_failed");
+    }
   } catch {
     /* uncertain outcome is never automatically resubmitted */
   }
   v.sql.exec(
-    "UPDATE commerce_approvals SET state='finished',result=? WHERE id=?",
+    "UPDATE commerce_approvals SET state=?,result=? WHERE id=? AND state='attempting'",
+    deliveryRule(delivery) === "T09" ? "uncertain" : "finished",
     JSON.stringify(response),
     a.id,
   );
   return response;
 }
-function fresh(cmd: OrderCommand) {
-  return !!cmd.mfaAt && cmd.mfaAt <= now() && now() - cmd.mfaAt < 300;
+function fresh(cmd: OrderCommand, at = now()) {
+  return !!cmd.mfaAt && cmd.mfaAt <= at && at - cmd.mfaAt < 300;
 }

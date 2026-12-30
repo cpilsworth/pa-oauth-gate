@@ -1,8 +1,14 @@
+import type { Action } from "./orders-api";
 import type { Actor, UserId } from "../domain";
 import { decide } from "../policy";
-import type { Storage } from "../state";
+import type { Storage } from "../storage";
 import type { Facts, Match } from "./registry";
-import { binding, commitGuard, type Prepared } from "./transaction";
+import {
+  binding,
+  reviewApproval,
+  type Approval,
+  type Prepared,
+} from "./transaction";
 
 // Deliberately one synthetic order. Its owner and the configured grants are
 // validated at the Worker boundary. No external fulfilment or refresh tokens.
@@ -20,12 +26,7 @@ export interface DemoConfig {
   policyVersion: string;
 }
 type Principal = Exclude<Actor, { kind: "guest" }>;
-export type Action =
-  | { kind: "read" }
-  | { kind: "list" }
-  | { kind: "propose"; reason: string }
-  | { kind: "approve" | "deny"; id: string }
-  | { kind: "revoke"; id: string; version: number };
+export type { Action } from "./orders-api";
 export interface RetailRequest extends DemoConfig {
   actor: Principal;
   cancel: Match;
@@ -33,12 +34,8 @@ export interface RetailRequest extends DemoConfig {
   sessionExpiry?: number;
   mfaAt?: number;
 }
-interface Pending {
-  id: string;
-  expires: number;
-  actor: Principal;
+interface Pending extends Approval {
   reason: string;
-  expected: string;
 }
 type Sql = Storage["sql"];
 export function retailSchema(sql: Sql) {
@@ -250,12 +247,7 @@ export function retailTransaction(sql: Sql, req: RetailRequest, now: number) {
   if (action.kind !== "approve" || actor.kind !== "direct" || p.expires <= now)
     return failure(409, "approval_invalid");
   const current = prepare(p.id, p.actor, p.reason);
-  const verdict = commitGuard(p.expected)(current, p.actor, now, {
-    account: actor.account,
-    assurance: "mfa",
-    confirmedAt: now,
-    binding: p.expected,
-  });
+  const verdict = reviewApproval(p, current, now, actor.account, now);
   if (verdict !== "commit") return failure(409, "approval_invalid");
   sql.exec("INSERT INTO demo_cancelled VALUES('O42',?,?)", p.id, now);
   sql.exec("DELETE FROM demo_pending");

@@ -20,6 +20,8 @@
     "check": "tsc && npm run check:conformance",
     "check:conformance": "cd test/gate-conformance && cf workers types --quiet && tsc -p .",
     "test": "vitest run",
+    "test:fsm": "vitest run test/engine.test.ts test/contracts.test.ts test/boundaries.test.ts",
+    "build:fsm": "node scripts/build-fsm.ts",
     "test:conformance": "vitest run --config test/gate-conformance/vitest.config.ts",
     "build": "npm run check && node scripts/build.ts && npm run profile",
     "verify": "npm run build && npm test",

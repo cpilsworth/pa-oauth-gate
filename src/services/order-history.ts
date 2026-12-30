@@ -1,11 +1,11 @@
 import { securityHeaders } from "../browser/http";
 import type { Actor, UserId } from "../domain";
-import type { Config } from "../protocol/resource";
+import type { ServiceAccess } from "./dispatch";
 import type { Registry } from "./registry";
 import { decide } from "../policy";
 
 type Customer = Extract<Actor, { kind: "direct" }>;
-export type OrderSource = Pick<Config, "resolve"> & {
+export type OrderSource = Pick<ServiceAccess, "resolve"> & {
   orderIds?: (account: UserId) => Promise<readonly string[]>;
 };
 
