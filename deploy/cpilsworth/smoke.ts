@@ -16,8 +16,7 @@ import {
 import { evaluate } from "../../dist/protocol.js";
 import type { Actor, Proof, Scope, Token, UserId } from "../../src/domain";
 
-const origin =
-    process.argv[2] ?? "https://pa-oauth-gate.cpilsworth.workers.dev",
+const origin = process.argv[2] ?? "https://poppy.diffa.co.uk",
   issuer = "https://dev-37naouno.us.auth0.com/",
   client = "https://smoke.invalid/client.json";
 const stored = JSON.parse(

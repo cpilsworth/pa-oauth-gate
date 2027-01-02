@@ -1646,6 +1646,44 @@ test("ROBOTS_TAG marks pages, login redirects and errors without changing them",
     vi.unstubAllGlobals();
   }
 });
+test("the previous origin redirects page visits only", async () => {
+  const { vars } = await loggingFixture();
+  const previous = "https://old.example";
+  const env = {
+    ...vars,
+    SITE_ORIGIN: origin,
+    PREVIOUS_ORIGIN: previous,
+    ROBOTS_TAG: "noindex, nofollow",
+  };
+  const get = (url: string, init?: RequestInit) =>
+    worker.fetch(new Request(url, init), env);
+  for (const path of [
+    "/",
+    "/orders?page=2",
+    "/account/security",
+    "//evil.example/x",
+  ]) {
+    const res = await get(previous + path);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(origin + path);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  }
+  for (const [path, init] of [
+    ["/orders", { method: "POST" }],
+    ["/api/orders", {}],
+    ["/poppy/tasks", {}],
+    ["/.auth/callback?code=secret&state=x", {}],
+    ["/.well-known/oauth-protected-resource", {}],
+    ["/openapi.json", {}],
+  ] as const) {
+    const res = await get(previous + path, init);
+    expect([path, res.status]).toEqual([path, 421]);
+    expect(res.headers.has("location")).toBe(false);
+  }
+  expect((await get("https://other.example/")).status).toBe(421);
+  expect((await get(origin + "/openapi.json")).status).toBe(200);
+});
 test("robots.txt passes through from EDS without sign-in or ROBOTS_TAG", async () => {
   const { vars } = await loggingFixture();
   const txt = "User-Agent: *\nAllow: /\n";

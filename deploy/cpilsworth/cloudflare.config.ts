@@ -1,4 +1,5 @@
-// Live demo deployment: https://pa-oauth-gate.cpilsworth.workers.dev
+// Live demo deployment: https://poppy.diffa.co.uk
+// The custom domain is attached in the Cloudflare dashboard (see README.md).
 // Deploy from this directory: npx cf deploy --secrets-file <file outside the repo>
 // with OIDC_CLIENT_SECRET (the Auth0 app's secret) and SESSION_HMAC_KEY (32+
 // random bytes). Never commit secrets.
@@ -9,7 +10,8 @@
 // COMMERCE_GRANTS is set.
 import { bindings, defineConfig, exports } from "cf/config";
 
-const site = "https://pa-oauth-gate.cpilsworth.workers.dev",
+const site = "https://poppy.diffa.co.uk",
+  previousSite = "https://pa-oauth-gate.cpilsworth.workers.dev",
   agent = "https://smoke.invalid/client.json";
 const publicPaths = [
   "/",
@@ -53,6 +55,7 @@ export default defineConfig({
     },
     env: {
       SITE_ORIGIN: bindings.text(site),
+      PREVIOUS_ORIGIN: bindings.text(previousSite),
       OIDC_ISSUER: bindings.text("https://dev-37naouno.us.auth0.com/"),
       CLIENT_ID: bindings.text("IgIFZftc6r4IkUBxGhgfwCBgTQaaMpeO"),
       ORIGIN_HOSTNAME: bindings.text("main--poppy--cpilsworth.aem.live"),
